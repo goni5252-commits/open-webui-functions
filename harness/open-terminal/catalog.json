@@ -1,7 +1,8 @@
 {
   "schema_version": 1,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "skills": [
+    {"id":"ztd-charts", "description":"표·CSV 데이터를 한국어 PNG/SVG 및 인터랙티브 HTML 차트로 생성·검증", "entrypoint":"skills/ztd-charts/SKILL.md", "enabled":true},
     {"id":"presentation", "description":"기본 도구로 PPTX 제작·검증·전달, PPT Master는 명시적 요청 시에만 사용, 한글 입력은 kordoc 연계", "entrypoint":"skills/presentation/SKILL.md", "enabled":true, "needs":["design-md", "ppt-design-adapter", "hwpx"]},
     {"id":"design-md", "description":"getdesign.md 또는 첨부 DESIGN.md를 시각 참조로 준비", "entrypoint":"skills/design-md/SKILL.md", "enabled":true},
     {"id":"ppt-design-adapter", "description":"디자인 참조를 PPT 테마와 레이아웃으로 해석", "entrypoint":"skills/ppt-design-adapter/SKILL.md", "enabled":true},

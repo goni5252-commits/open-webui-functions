@@ -50,7 +50,7 @@ OpenWebUI에서 대화, 이미지 생성, 한글 OCR과 문서 내보내기를 �
 
 ## 문서 제작과 내보내기
 
-HWPX/XLSX Action은 기존 답변을 파일로 저장합니다. 새 문서·PPT 제작에는 별도 Open Terminal 연결이 필요합니다. 고급 문서 작업은 최신 [Open Terminal 하네스 v1.2.0](harness/open-terminal-harness-v1.2.0.zip)과 [설치 안내](harness/open-terminal/INSTALL.md)를 참고하세요.
+HWPX/XLSX Action은 기존 답변을 파일로 저장합니다. 새 문서·PPT 제작에는 별도 Open Terminal 연결이 필요합니다. 고급 문서 작업은 최신 [Open Terminal 하네스 v1.3.0](harness/open-terminal-harness-v1.3.0.zip)과 [설치 안내](harness/open-terminal/INSTALL.md)를 참고하세요.
 
 PPT 제작은 기본 빌더·python-pptx/PptxGenJS를 사용하며, 별도 설치된 PPT Master(`/opt/ppt-master`, 전용 Python `/opt/ppt-master-venv`)는 사용자가 현재 작업에 명시적으로 요청했을 때만 원본 지침을 읽고 사용합니다. 일반 PPT 요청이나 HWP/HWPX → PPT 요청만으로는 선택하지 않습니다. 공통 하네스의 AGENTS/catalog 및 presentation·hwpx 지침을 함께 갱신하고 OpenAI Responses는 1.9.8 이상, Gemini는 1.28.1 이상을 적용하세요. OpenAI의 simple·harness 모드 모두 명시적 선택 지침을 적용합니다. 이 지침과 하네스 ZIP에 PPT Master 자체는 포함되지 않습니다.
 
