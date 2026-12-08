@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.11.0
-version: 1.9.9
+version: 1.9.10
 license: MIT
 """
 
@@ -1360,10 +1360,27 @@ class Pipe:
         bridge = None
         async def relay(event):
             nonlocal last_content, terminal
-            if event.get("type") == "chat:message":
-                last_content = (event.get("data") or {}).get("content", last_content)
-            if event.get("type") == "chat:completion" and (event.get("data") or {}).get("done"):
-                terminal = True
+            kind = event.get("type")
+            if kind in ("chat:message", "chat:completion"):
+                data = dict(event.get("data") or {})
+                content = data.get("content")
+                if isinstance(content, str) and (content or kind == "chat:message"):
+                    last_content = content
+                if data.get("done"):
+                    terminal = True
+                # OWUI 0.14 skips later stream/final events once message.done is
+                # set. Only middleware may complete the turn after consuming
+                # our return value. Publish a renderable snapshot meanwhile;
+                # content-only events can be hidden by an existing output item.
+                data["done"] = False
+                data["content"] = last_content
+                if "output" not in data and last_content:
+                    data["output"] = [{
+                        "type": "message", "id": "openai-pipe-text", "role": "assistant",
+                        "status": "in_progress",
+                        "content": [{"type": "output_text", "text": last_content}],
+                    }]
+                event = {**event, "type": "chat:completion", "data": data}
             await emitter(event)
         async def heartbeat():
             while True:
@@ -2079,8 +2096,8 @@ class Pipe:
                     logs = SessionLogger.logs.get(session_id, [])
                     if logs:
                         await self._emit_citation(event_emitter, "\n".join(logs), "Logs")
-            # Emit completion (middleware.py also does this so this just covers if there is a downstream error)
-            await self._emit_completion(event_emitter, content="", usage=total_usage, done=True)  # There must be an empty content to avoid breaking the UI
+            # Report loop completion; pipe.relay defers UI completion to middleware.
+            await self._emit_completion(event_emitter, content="", usage=total_usage, done=True)
             # Clear logs
             SessionLogger.logs.pop(SessionLogger.session_id.get(), None)
             chat_id = metadata.get("chat_id")
