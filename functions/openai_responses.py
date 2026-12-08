@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.11.0
-version: 1.9.8
+version: 1.9.9
 license: MIT
 """
 
@@ -442,13 +442,14 @@ class ResponsesBody(BaseModel):
             if not name:
                 continue
             params = spec.get("parameters") or {"type": "object", "properties": {}}
+            params, encoded = _ToolArgumentCodec.encode_schema(params)
             tool = {
                 "type": "function",
                 "name": name,
                 "description": spec.get("description") or name,
-                "parameters": _strictify_schema(params) if strict and not _is_terminal_tool(item) else params,
+                "parameters": _strictify_schema(params) if strict and not encoded and not _is_terminal_tool(item) else params,
             }
-            if _is_terminal_tool(item):
+            if encoded or _is_terminal_tool(item):
                 # Responses otherwise normalizes omitted strict to strict mode.
                 tool["strict"] = False
             elif strict:
@@ -692,6 +693,76 @@ class ResponsesBody(BaseModel):
 # 4. Main Controller: Pipe
 # ─────────────────────────────────────────────────────────────────────────────
 # Primary interface implementing the Responses manifold
+class _ToolArgumentCodec:
+    """Transport unsupported JSON arguments as strings; restore before dispatch.
+
+    Keep the original schema in the description and never mutate the registry.
+    In particular, free-form automation args must not become an empty closed
+    object, and omitted update fields must remain omitted.
+    """
+
+    @staticmethod
+    def needs_json(schema, complex_objects=False):
+        if not isinstance(schema, dict):
+            return True
+        kind = schema.get("type")
+        kinds = kind if isinstance(kind, list) else [kind]
+        branches = schema.get("anyOf") or schema.get("oneOf")
+        if branches:
+            return complex_objects or any(
+                _ToolArgumentCodec.needs_json(branch, complex_objects) for branch in branches
+            )
+        if "$ref" in schema or "allOf" in schema:
+            return True
+        if kind is None:
+            return True
+        if "object" in kinds:
+            props = schema.get("properties") or {}
+            if complex_objects or not props or schema.get("additionalProperties") not in (None, False):
+                return True
+            return any(_ToolArgumentCodec.needs_json(p, complex_objects) for p in props.values())
+        if "array" in kinds:
+            return _ToolArgumentCodec.needs_json(schema.get("items"), complex_objects)
+        return complex_objects and len(set(kinds) - {"null"}) > 1
+
+    @staticmethod
+    def encode_schema(schema, complex_objects=False):
+        import copy
+        result = copy.deepcopy(schema)
+        encoded = set()
+        for name, parameter in (result.get("properties") or {}).items():
+            if not _ToolArgumentCodec.needs_json(parameter, complex_objects):
+                continue
+            encoded.add(name)
+            result["properties"][name] = {
+                "type": "string",
+                "description": (
+                    "Pass this argument as a JSON-encoded string matching the original schema. "
+                    "Preserve omitted fields; use JSON null only for an explicit null. Original schema: "
+                    + json.dumps(parameter, ensure_ascii=False)
+                    + (" Definitions: " + json.dumps(schema.get("$defs") or schema.get("definitions"), ensure_ascii=False)
+                       if schema.get("$defs") or schema.get("definitions") else "")
+                ),
+            }
+        if encoded:
+            result.pop("$defs", None)
+            result.pop("definitions", None)
+        return result, encoded
+
+    @staticmethod
+    def decode(arguments, schema, complex_objects=False):
+        if not isinstance(arguments, dict):
+            raise ValueError("Tool arguments must be a JSON object")
+        result = dict(arguments)
+        for name, parameter in (schema.get("properties") or {}).items():
+            if name in result and isinstance(result[name], str) and _ToolArgumentCodec.needs_json(parameter, complex_objects):
+                try:
+                    result[name] = json.loads(result[name])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Invalid JSON-encoded tool argument: " + name) from exc
+        return result
+
+
 class Pipe:
     # 4.1 Configuration Schemas
     class Valves(BaseModel):
@@ -3733,10 +3804,12 @@ class Pipe:
             tool_cfg = tools.get(call["name"])
             if not tool_cfg:
                 return asyncio.sleep(0, result="Tool not found")
+            args = _ToolArgumentCodec.decode(json.loads(call["arguments"]),
+                (tool_cfg.get("spec") or tool_cfg.get("function") or tool_cfg).get("parameters") or {})
             if tool_cfg.get("_terminal_bridge"):
-                return tool_cfg["_terminal_bridge"].execute(call, tool_cfg)
+                decoded_call = {**call, "arguments": json.dumps(args, ensure_ascii=False)}
+                return tool_cfg["_terminal_bridge"].execute(decoded_call, tool_cfg)
             fn = tool_cfg["callable"]
-            args = json.loads(call["arguments"])
             if inspect.iscoroutinefunction(fn):
                 return fn(**args)
             else:

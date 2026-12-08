@@ -4,12 +4,14 @@ OpenWebUI에서 대화, 이미지 생성, 한글 OCR과 문서 내보내기를 �
 
 | 함수 | 버전 | 간단한 설명 | 다운로드 |
 |---|---|---|---|
-| OpenAI Responses | 1.9.8 | 자동 모델 선택, 이미지 생성·편집, PDF/OCR, Terminal 문서 제작 | [JSON](function-openai_responses.json) |
-| Google Gemini | 1.29.0 | 자동 추론·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
+| OpenAI Responses | 1.9.9 | 자동 모델 선택, 이미지 생성·편집, PDF/OCR, Terminal 문서 제작 | [JSON](function-openai_responses.json) |
+| Google Gemini | 1.29.1 | 자동 추론·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
 | Gemini RAG Bypass | 1.0.1 | 백엔드 RAG 검색을 우회하고 첨부 원본을 Gemini에 전달하는 필터 | [JSON](function-google_gemini_rag_bypass.json) |
 | EXAONE Auto | 1.0.0 | K-EXAONE 2.5 텍스트 대화의 low/high/max 자동 추론 선택 | [JSON](function-exaone_auto.json) |
 | 한글 문서 내보내기 | 3.4.0 | 답변의 표·수식·이미지 등을 HWPX로 저장 | [JSON](function-한글문서_내보내기.json) |
 | 엑셀로 내보내기 | 0.4.0 | 답변의 Markdown 표를 XLSX로 저장 | [JSON](function-엑셀로_내보내기.json) |
+
+Open WebUI 0.14.0의 자동화 등 복합 도구 인수를 지원합니다. API에서 직접 표현할 수 없는 인수는 JSON 문자열로 전달하고 실행 직전에 원래 JSON 값으로 복원합니다. OpenAI의 자유 형식 인수와 Gemini의 복합 객체를 보존하며, 자동화 수정 시 생략한 필드를 임의로 채우지 않습니다.
 
 ## 설치
 

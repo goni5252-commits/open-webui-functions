@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.29.0
+version: 1.29.1
 required_open_webui_version: 0.9.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -176,6 +176,75 @@ class EncryptedStr(str):
                 lambda instance: str(instance)
             ),
         )
+
+
+class _ToolArgumentCodec:
+    """Transport unsupported JSON arguments as strings; restore before dispatch.
+
+    Keep the original schema in the description and never mutate the registry.
+    In particular, free-form automation args must not become an empty closed
+    object, and omitted update fields must remain omitted.
+    """
+
+    @staticmethod
+    def needs_json(schema, complex_objects=False):
+        if not isinstance(schema, dict):
+            return True
+        kind = schema.get("type")
+        kinds = kind if isinstance(kind, list) else [kind]
+        branches = schema.get("anyOf") or schema.get("oneOf")
+        if branches:
+            return complex_objects or any(
+                _ToolArgumentCodec.needs_json(branch, complex_objects) for branch in branches
+            )
+        if "$ref" in schema or "allOf" in schema:
+            return True
+        if kind is None:
+            return True
+        if "object" in kinds:
+            props = schema.get("properties") or {}
+            if complex_objects or not props or schema.get("additionalProperties") not in (None, False):
+                return True
+            return any(_ToolArgumentCodec.needs_json(p, complex_objects) for p in props.values())
+        if "array" in kinds:
+            return _ToolArgumentCodec.needs_json(schema.get("items"), complex_objects)
+        return complex_objects and len(set(kinds) - {"null"}) > 1
+
+    @staticmethod
+    def encode_schema(schema, complex_objects=False):
+        result = copy.deepcopy(schema)
+        encoded = set()
+        for name, parameter in (result.get("properties") or {}).items():
+            if not _ToolArgumentCodec.needs_json(parameter, complex_objects):
+                continue
+            encoded.add(name)
+            result["properties"][name] = {
+                "type": "string",
+                "description": (
+                    "Pass this argument as a JSON-encoded string matching the original schema. "
+                    "Preserve omitted fields; use JSON null only for an explicit null. Original schema: "
+                    + json.dumps(parameter, ensure_ascii=False)
+                    + (" Definitions: " + json.dumps(schema.get("$defs") or schema.get("definitions"), ensure_ascii=False)
+                       if schema.get("$defs") or schema.get("definitions") else "")
+                ),
+            }
+        if encoded:
+            result.pop("$defs", None)
+            result.pop("definitions", None)
+        return result, encoded
+
+    @staticmethod
+    def decode(arguments, schema, complex_objects=False):
+        if not isinstance(arguments, dict):
+            raise ValueError("Tool arguments must be a JSON object")
+        result = dict(arguments)
+        for name, parameter in (schema.get("properties") or {}).items():
+            if name in result and isinstance(result[name], str) and _ToolArgumentCodec.needs_json(parameter, complex_objects):
+                try:
+                    result[name] = json.loads(result[name])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError("Invalid JSON-encoded tool argument: " + name) from exc
+        return result
 
 
 class Pipe:
@@ -4545,6 +4614,7 @@ class Pipe:
                         "Missing required tool arguments: " + ", ".join(missing)
                     )
                 if has_spec:
+                    public_args = _ToolArgumentCodec.decode(public_args, spec["parameters"], complex_objects=True)
                     # SDK AFC calls isinstance(value, annotation); Literal enums
                     # raise TypeError there before our callable can execute.
                     # Use concrete primitive annotations and enforce enums here.
@@ -4558,7 +4628,7 @@ class Pipe:
                             for key, item in value.items():
                                 validate_enum(item, (schema.get("properties") or {}).get(key, {}))
                     for key, value in public_args.items():
-                        validate_enum(value, properties.get(key, {}))
+                        validate_enum(value, (spec["parameters"].get("properties") or {}).get(key, {}))
                     args, kwargs = (), public_args
                 bridge = (tool_def or {}).get("_terminal_bridge")
                 if bridge:
@@ -4644,7 +4714,7 @@ class Pipe:
                     "null": type(None),
                 }.get(kind, Any)
 
-            schema = spec["parameters"]
+            schema, _ = _ToolArgumentCodec.encode_schema(spec["parameters"], complex_objects=True)
             properties = schema.get("properties") or {}
             required = list(schema.get("required") or [])
             if any(key not in properties for key in required):
