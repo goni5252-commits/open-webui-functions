@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.11.0
-version: 1.9.10
+version: 1.9.11
 license: MIT
 """
 
@@ -319,6 +319,54 @@ class ModelFamily:
         simple, explicit dedicated-model approach.
         """
         return "image_generation" in cls.features(model_id)
+
+def _byte_task_kind(prompt: str) -> str:
+    """Conservative opt-in: inspect instructions, never fenced source text."""
+    instruction = re.sub(r"```[^\n]*\n.*?```", "", prompt, flags=re.S).strip()
+    instruction = re.sub(r"코드\s*블록|code block", "", instruction, flags=re.I)
+    if len(instruction) > 1000 or not re.search(r"바이트|\bbytes?\b", instruction, re.I):
+        return ""
+    # Mixed substantive/file work must retain its normal route and tool budget.
+    if re.search(r"분석|평가|검토|근거|자료|새로|작성|제작|생성|파일|첨부|문서|요약|비교|정리|만들|써\s*줘|써주|코드|함수|비용|라우팅|설명|방법|번역|검색|나이스|NEIS|cp949|euc|utf.?16|utf.?32|ascii|"
+                 r"\b(?:analy[sz]e|evaluate|create|write|summari[sz]e|translate|file|pdf|pptx?|docx|hwpx|xlsx|code|cost)\b", instruction, re.I):
+        return ""
+    if re.search(r"줄여|줄이|늘려|늘리|맞춰|맞추|조정|축약|다듬|\b(?:shorten|resize|adjust|trim)\b", instruction, re.I):
+        return "adjust"
+    if re.search(r"계산|세어|확인|측정|몇|얼마|\b(?:count|measure|how many)\b", instruction, re.I):
+        return "count"
+    return ""
+
+
+def _local_byte_answer(prompt: str) -> str | None:
+    # Only a single explicitly delimited literal has an unambiguous local target.
+    blocks = re.findall(r"```(?:text|txt)?\n(.*?)\n```", prompt, re.S)
+    instruction = re.sub(r"```[^\n]*\n.*?```", "", prompt, flags=re.S)
+    # Extra unquoted prose or multiple targets need model disambiguation.
+    local_instruction = re.fullmatch(
+        r"\s*(?:(?:아래|다음|이)\s*)?(?:(?:코드\s*블록|본문|글|텍스트)(?:의|은|이|을|를)?\s*)?"
+        r"(?:UTF-?8\s*(?:기준(?:으로)?)?\s*)?"
+        r"(?:바이트\s*(?:수|길이)?(?:를|가|는)?\s*(?:계산|확인|측정)(?:해\s*줘|해\s*주세요|해주세요)?|몇\s*바이트(?:야|인가요)?)\s*[.?!]*\s*",
+        instruction, re.I)
+    if (_byte_task_kind(prompt) != "count" or not local_instruction or len(blocks) != 1 or prompt.count("```") != 2
+        or re.search(r"제외|빼고|제거|항목|제목|각각|학생별|문단별|exclude|without|cp949|euc|utf.?16", instruction, re.I)):
+        return None
+    return (f"UTF-8 기준 **{len(blocks[0].encode('utf-8')):,}바이트**입니다. "
+            "코드 블록 안의 본문만 계산했으며, 본문 내부의 공백·줄바꿈은 포함했습니다.")
+
+
+def _byte_tools():
+    async def count_text_bytes(texts: list[str], exclude_whitespace: bool):
+        values = [re.sub(r"\s", "", t) if exclude_whitespace else t for t in texts]
+        return json.dumps({"encoding": "UTF-8", "exclude_whitespace": exclude_whitespace,
+                           "bytes": [len(t.encode("utf-8")) for t in values]}, ensure_ascii=False)
+    return {"count_text_bytes": {"callable": count_text_bytes, "spec": {
+        "name": "count_text_bytes", "description": "Count UTF-8 bytes for all target texts in one batch. Returns counts in input order. No model or shell execution.",
+        "parameters": {"type": "object", "properties": {
+            "texts": {"type": "array", "items": {"type": "string"}},
+            "exclude_whitespace": {"type": "boolean", "description": "True removes all Unicode whitespace. Use only if explicitly requested."}},
+            "required": ["texts", "exclude_whitespace"], "additionalProperties": False}}}}
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # 3. Data Models
 # ─────────────────────────────────────────────────────────────────────────────
@@ -336,6 +384,7 @@ class ResponsesBody(BaseModel):
     """
     Represents the body of a responses request to OpenAI Responses API.
     """
+    byte_task: str = Field(default="", exclude=True)  # Local state; never sent to API.
     # Required parameters
     model: str
     input: Union[str, List[Dict[str, Any]]] # plain text, or rich array
@@ -1203,6 +1252,9 @@ class Pipe:
                 "하나의 응답에서 모델이 실행할 수 있는 개별 도구·함수 호출 수의 상한입니다. 모든 내장 도구의 호출 합계에 적용됩니다. 상한을 넘는 추가 호출 시도는 무시됩니다."
             )
         )
+        BYTE_TASK_ECONOMY: bool = Field(default=True, description="자동 모델에서 바이트 확인·기존 글 분량 조정만 Luna/low로 처리합니다. 새 작성·분석·파일 작업은 제외합니다.")
+        BYTE_TASK_MAX_ROUNDS: int = Field(default=4, ge=2, le=16, description="바이트 전용 API 호출 상한. 기본 4회는 계산 3회(초기 검산+수정 2회)와 도구 없는 최종 답변입니다. 일반 작업에는 적용하지 않습니다.")
+        BYTE_TASK_OUTPUT_BUDGET: int = Field(default=12000, ge=2048, le=100000, description="바이트 전용 요청 전체 출력 토큰 상한(추론 포함). 입력 토큰·금액 한도가 아닙니다.")
         MAX_FUNCTION_CALL_LOOPS: int = Field(
             default=64,
             description=(
@@ -1539,6 +1591,19 @@ class Pipe:
                 body=body,
                 files_arg=__files__,
             )
+        # Exact literal counting bypasses generation and attachment parsing entirely.
+        original_prompt = _original_user_prompt(__metadata__, body.get("messages", []))
+        if (valves.BYTE_TASK_ECONOMY and ModelFamily.is_auto_model_routing(str(body.get("model", "")))
+            and not __files__ and not __metadata__.get("files")
+            and not any(item.get("type") in {"input_image", "input_file"}
+                        for msg in (responses_body.input if isinstance(responses_body.input, list) else [])
+                        for item in (msg.get("content") if isinstance(msg.get("content"), list) else []))):
+            local_answer = _local_byte_answer(original_prompt)
+            if local_answer is not None:
+                await __event_emitter__({"type": "chat:message", "data": {"content": local_answer}})
+                await self._emit_completion(__event_emitter__, content="", done=True)
+                return local_answer
+
         # STEP 2.8 (v1.5.3): Native HWPX parser for normal GPT-5.6/text models.
         # HWPX is an XML package; parse it locally and replace RAG-wrapped user text with
         # the original prompt + structured document content. Embedded images can be passed
@@ -1595,6 +1660,7 @@ class Pipe:
                 event_emitter=__event_emitter__,
                 public_alias=orig_model_norm,
                 user_prompt=_original_user_prompt(__metadata__, body.get("messages", [])),
+                allow_byte_task=not (__files__ or __metadata__.get("files")),
                 routing_hint=(__metadata__.get("_native_hwpx_stats") if isinstance(__metadata__, dict) else None),
             )
             # Cross-turn encrypted reasoning is model-specific enough that a smart
@@ -1611,16 +1677,16 @@ class Pipe:
                     ),
                 }
 
-        if any(tool.get("_attachment_transfer") for tool in owui_tool_registry.values()):
+        if not responses_body.byte_task and any(tool.get("_attachment_transfer") for tool in owui_tool_registry.values()):
             responses_body.instructions = (responses_body.instructions or "") + "\n" + _TerminalAttachmentTransfer.POLICY
 
-        if any(t.get("_file_delivery") for t in owui_tool_registry.values()):
+        if not responses_body.byte_task and any(t.get("_file_delivery") for t in owui_tool_registry.values()):
             responses_body.instructions = (responses_body.instructions or "") + "\n" + _TerminalBridge.DELIVERY_POLICY
         workflow_policy = _document_workflow_policy(valves, owui_tool_registry, __task__)
-        if workflow_policy:
+        if workflow_policy and not responses_body.byte_task:
             responses_body.instructions = (responses_body.instructions or "") + "\n" + workflow_policy
 
-        if valves.ENABLE_CONVERSATION_IMAGES and ModelFamily.supports("function_calling", responses_body.model):
+        if not responses_body.byte_task and valves.ENABLE_CONVERSATION_IMAGES and ModelFamily.supports("function_calling", responses_body.model):
             image_session = self._conversation_image_session(
                 body, valves, __user__, __request__, __event_emitter__, __metadata__, __files__)
             if "conversation_image" in owui_tool_registry:
@@ -1639,8 +1705,6 @@ class Pipe:
             extra_tools=getattr(completions_body, "extra_tools", None),
         )
 
-        self.logger.info("Tool diagnostics: advertised_functions=%s",
-                         ",".join(t.get("name", "") for t in tools if t.get("type") == "function") or "none")
         # Fixed-base auto aliases keep their base model constant and choose only effort.
         if ModelFamily.is_auto_reasoning(orig_model_norm):
             fixed_router = (
@@ -1682,6 +1746,21 @@ class Pipe:
         # each tool category by model capability, so built-in web search does not
         # depend on whether Open WebUI function tools are present.
         responses_body.tools = tools or None
+        if responses_body.byte_task:
+            owui_tool_registry = _byte_tools()
+            responses_body.tools = [{"type": "function", **entry["spec"], "strict": True}
+                                    for entry in owui_tool_registry.values()]
+            responses_body.tool_choice = "auto"
+            responses_body.parallel_tool_calls = False
+            responses_body.instructions = (responses_body.instructions or "") + (
+                "\nThis is a bounded UTF-8 byte-count/length-only task. Preserve meaning and facts. "
+                "Use count_text_bytes for deterministic verification; batch all texts into one call. "
+                "Clarify ambiguous targets or counting rules. Never guess counts or silently change encoding. "
+                "At most two revision attempts after the initial verification. Do not pad text merely to hit a count. "
+                "If the exact target is unmet, return the best verified text and actual count and disclose the difference. "
+                "Only claim verified counts for the exact strings supplied to the tool. No search or file work.")
+        self.logger.info("Tool diagnostics: advertised_functions=%s",
+                         ",".join(t.get("name", "") for t in (responses_body.tools or []) if t.get("type") == "function") or "none")
         # STEP 7: Enable reasoning summary if enabled and supported
         if ModelFamily.supports("reasoning_summary", responses_body.model) and valves.REASONING_SUMMARY != "disabled":
             # Ensure reasoning param is a mutable dict so we can safely assign to it
@@ -1785,8 +1864,23 @@ class Pipe:
         # Send OpenAI Responses API request, parse and emit response
         error_occurred = False
         request_notice_sent = False
+        byte_mode = bool(body.byte_task)
+        loop_limit = min(valves.MAX_FUNCTION_CALL_LOOPS, valves.BYTE_TASK_MAX_ROUNDS) if byte_mode else valves.MAX_FUNCTION_CALL_LOOPS
+        remaining_output = valves.BYTE_TASK_OUTPUT_BUDGET
+        per_response_cap = body.max_output_tokens
+        final_byte_round = False
         try:
-            for loop_idx in range(valves.MAX_FUNCTION_CALL_LOOPS):
+            for loop_idx in range(loop_limit):
+                if byte_mode:
+                    if remaining_output <= 0:
+                        raise RuntimeError("바이트 작업 출력 토큰 한도에 도달했습니다. 추가 호출을 중단했습니다.")
+                    final_byte_round = loop_idx == loop_limit - 1 or remaining_output <= 2048
+                    cap = remaining_output if final_byte_round else min(4096, remaining_output - 1024)
+                    body.max_output_tokens = min(per_response_cap, cap) if per_response_cap else cap
+                    if final_byte_round:
+                        body.tool_choice = "none"
+                        body.instructions = (body.instructions or "") + "\nBudget exhausted for further verification. Finish now using only verified results. Disclose any unmet target; do not claim unverified precision."
+
                 streamed_text = ""
                 loop_notice_sent = False
                 final_response: dict[str, Any] | None = None
@@ -1799,6 +1893,8 @@ class Pipe:
                     if etype in {"error", "response.failed", "response.incomplete"}:
                         payload = event.get("response") or event
                         info = payload.get("error") or payload.get("incomplete_details") or payload
+                        if payload.get("usage"):
+                            total_usage = merge_usage_stats(total_usage, payload["usage"])
                         raise RuntimeError(f"OpenAI {etype}: {json.dumps(info, ensure_ascii=False)[:1200]}")
                     if etype in {"response.created", "response.in_progress"} and not loop_notice_sent:
                         loop_notice_sent = True
@@ -2005,10 +2101,18 @@ class Pipe:
                     )
                     total_usage = merge_usage_stats(total_usage, usage)
                     await self._emit_completion(event_emitter, content="", usage=total_usage, done=False)
+                if byte_mode:
+                    # Missing usage must not make the hard output allowance unbounded.
+                    remaining_output -= int(usage.get("output_tokens", body.max_output_tokens))
+                    self.logger.info("Byte budget: model=%s round=%s remaining_output=%s input_tokens=%s output_tokens=%s",
+                                     body.model, loop_idx + 1, remaining_output,
+                                     usage.get("input_tokens"), usage.get("output_tokens"))
                 # Execute tool calls (if any), persist results (if valve enabled), and append to body.input.
                 calls = [i for i in final_response["output"] if i["type"] == "function_call"]
                 self.logger.info("Tool diagnostics: response_function_calls=%s", ",".join(c["name"] for c in calls) or "none")
                 if calls:
+                    if byte_mode and (final_byte_round or remaining_output <= 0):
+                        raise RuntimeError("바이트 작업 비용 한도로 추가 검산을 중단했습니다. 목표 바이트 수 달성을 보장하지 않습니다.")
                     function_outputs = await self._execute_function_calls(calls, tools)
                     if delivery_recovery:
                         body.tool_choice = previous_tool_choice
@@ -3962,8 +4066,24 @@ class Pipe:
         public_alias: str = "gpt-5.6-auto",
         routing_hint: Optional[dict[str, Any]] = None,
         user_prompt: Optional[str] = None,
+        allow_byte_task: bool = True,
     ) -> ResponsesBody:
         """Route gpt-5.6-auto or gpt-6.2-auto across model tiers + reasoning effort."""
+        prompt = user_prompt if isinstance(user_prompt, str) else _extract_last_user_text(responses_body.input)
+        kind = _byte_task_kind(prompt) if valves.BYTE_TASK_ECONOMY and allow_byte_task else ""
+        # Rich inputs can require OCR, file tools or additional reasoning.
+        rich = any(item.get("type") in {"input_image", "input_file"}
+                   for msg in (responses_body.input if isinstance(responses_body.input, list) else [])
+                   for item in (msg.get("content") if isinstance(msg.get("content"), list) else []))
+        if kind and not rich and not routing_hint:
+            target = "gpt-6-luna" if ModelFamily._norm(public_alias) in {"gpt-6-auto", "gpt-6.2-auto"} else "gpt-5.6-luna"
+            responses_body.model = target
+            responses_body.reasoning = {"effort": "low"}
+            responses_body.byte_task = kind
+            responses_body.model_router_result = {
+                "model": target, "public_alias": public_alias, "reasoning_effort": "low",
+                "target_tier": "luna", "fallback": False, "explanation": "바이트 확인·분량 조정 비용 절감"}
+            return responses_body
         is_gpt6_auto = ModelFamily._norm(public_alias) in {"gpt-6-auto", "gpt-6.2-auto"}
         sol_first = is_gpt6_auto
         if is_gpt6_auto:

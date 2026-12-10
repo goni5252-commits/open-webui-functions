@@ -4,7 +4,7 @@ OpenWebUI에서 대화, 이미지 생성, 한글 OCR과 문서 내보내기를 �
 
 | 함수 | 버전 | 간단한 설명 | 다운로드 |
 |---|---|---|---|
-| OpenAI Responses | 1.9.10 | 자동 모델 선택, 이미지 생성·편집, PDF/OCR, Terminal 문서 제작 | [JSON](function-openai_responses.json) |
+| OpenAI Responses | 1.9.11 | 자동 모델 선택, 이미지 생성·편집, PDF/OCR, Terminal 문서 제작 | [JSON](function-openai_responses.json) |
 | Google Gemini | 1.29.1 | 자동 추론·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
 | Gemini RAG Bypass | 1.0.1 | 백엔드 RAG 검색을 우회하고 첨부 원본을 Gemini에 전달하는 필터 | [JSON](function-google_gemini_rag_bypass.json) |
 | EXAONE Auto | 1.0.0 | K-EXAONE 2.5 텍스트 대화의 low/high/max 자동 추론 선택 | [JSON](function-exaone_auto.json) |
@@ -13,7 +13,7 @@ OpenWebUI에서 대화, 이미지 생성, 한글 OCR과 문서 내보내기를 �
 
 Open WebUI 0.14.0의 자동화 등 복합 도구 인수를 지원합니다. API에서 직접 표현할 수 없는 인수는 JSON 문자열로 전달하고 실행 직전에 원래 JSON 값으로 복원합니다. OpenAI의 자유 형식 인수와 Gemini의 복합 객체를 보존하며, 자동화 수정 시 생략한 필드를 임의로 채우지 않습니다.
 
-OpenAI 1.9.10은 0.14.0에서 답변이 재접속 후에만 보이던 표시 오류를 수정합니다. 진행 중 본문을 응답 output으로 전달하고, 최종 완료 처리는 Open WebUI에 맡깁니다.
+OpenAI 1.9.11은 자동 모델의 바이트 확인·기존 글 분량 조정에 Luna/low와 로컬 UTF-8 일괄 검산을 적용합니다. 단일 코드 블록의 단순 바이트 확인은 API 없이 계산합니다. `BYTE_TASK_ECONOMY=true`, `BYTE_TASK_MAX_ROUNDS=4`(최종 답변 포함), `BYTE_TASK_OUTPUT_BUDGET=12000`(추론 포함 누적 출력)이 기본값입니다. 새 세특 작성·분석·파일 작업과 직접 선택한 모델은 이 제한에서 제외하며, 일반 작업의 `MAX_FUNCTION_CALL_LOOPS=64`는 유지합니다. 입력 비용·하루 전체 지출을 제한하는 기능은 아닙니다. 정확한 바이트 수 미달성이나 한도 도달은 숨기지 않고 알립니다.
 
 ## 설치
 
