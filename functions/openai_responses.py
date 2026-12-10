@@ -4,8 +4,8 @@ id: openai_responses
 author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
-required_open_webui_version: 0.11.0
-version: 1.9.11
+required_open_webui_version: 0.14.0
+version: 1.9.12
 license: MIT
 """
 
@@ -1570,6 +1570,7 @@ class Pipe:
                 valves=valves,
                 event_emitter=__event_emitter__,
                 metadata=__metadata__,
+                image_session=self._conversation_image_session(body, valves, __user__, __request__, __event_emitter__, __metadata__, __files__),
             )
         # STEP 2.7 (v1.5.1): dedicated OCR model. Detect from both the raw request
         # model and metadata because Open WebUI custom models can wrap a manifold id.
@@ -1689,6 +1690,7 @@ class Pipe:
         if not responses_body.byte_task and valves.ENABLE_CONVERSATION_IMAGES and ModelFamily.supports("function_calling", responses_body.model):
             image_session = self._conversation_image_session(
                 body, valves, __user__, __request__, __event_emitter__, __metadata__, __files__)
+            await image_session.restore_history(body.get("messages", []))
             if "conversation_image" in owui_tool_registry:
                 raise ValueError("이미지 도구 이름 충돌: conversation_image")
             owui_tool_registry = {name: tool for name, tool in owui_tool_registry.items()
@@ -4742,7 +4744,7 @@ class Pipe:
         md = {**(body.get("metadata") or {}), **(metadata or {})}
         entries = list(files or []) + list(body.get("files") or []) + list(md.get("files") or [])
         return _ConversationImages(body.get("messages", []), entries, user, request, emitter,
-                                   generate, valves.CONVERSATION_IMAGE_MAX_CALLS)
+                                   generate, valves.CONVERSATION_IMAGE_MAX_CALLS, metadata=md)
 
     # 4.10 Image generation execution (used by gpt-image-2 dedicated model)
     #
@@ -4758,6 +4760,7 @@ class Pipe:
         valves: "Pipe.Valves",
         event_emitter: Callable[[Dict[str, Any]], Awaitable[None]],
         metadata: Dict[str, Any] = {},
+        image_session=None,
     ) -> str:
         """
         Handle a request whose model is a dedicated image-generation model
@@ -4809,6 +4812,12 @@ class Pipe:
         mode = command.group(1).lower() if command else "auto"
         if command:
             last_user_text = last_user_text[command.end():].strip()
+        if image_session is not None:
+            source_messages = image_session.messages
+            await image_session.restore_history(source_messages)
+            if attached_image is None and image_session.entries:
+                attached_image = list(image_session.entries.values())[-1]["url"]
+                edit_base_source = "saved_image"
         uploads, previous_image = _flare_edit_context(responses_body.input)
         if mode == "new":
             attached_image = None
@@ -4883,7 +4892,20 @@ class Pipe:
                 "output_format": "png",
             }
             if is_edit:
-                image_body["image"] = attached_image
+                if image_session is not None:
+                    sources = attached_image if isinstance(attached_image, list) else [attached_image]
+                    loaded = []
+                    for source in sources:
+                        canonical = image_session._canonical(source)
+                        if canonical and canonical.startswith("/api/v1/files/"):
+                            image_id = image_session._add(canonical, "user", 0)
+                            data, _ = await image_session._read(image_id)
+                            loaded.append(data)
+                        else:
+                            loaded.append(source)
+                    image_body["image"] = loaded
+                else:
+                    image_body["image"] = attached_image
             self.logger.info(
                 "Dedicated image model request: model=%s, mode=%s, "
                 "edit_base=%s, quality=%s, size=%s, prompt=%s",
@@ -4914,6 +4936,9 @@ class Pipe:
                     assistant_message += f"![Generated Image]({image_url})\n\n"
                 elif b64_json:
                     data_uri = f"data:image/png;base64,{b64_json}"
+                    if image_session is not None:
+                        import base64
+                        data_uri = await image_session._store(base64.b64decode(b64_json, validate=True), "image/png")
                     assistant_message += f"![Generated Image]({data_uri})\n\n"
                 if revised_prompt:
                     assistant_message += f"*Prompt used: {revised_prompt}*\n\n"
@@ -4949,7 +4974,7 @@ class Pipe:
                 f"⚠️ Image generation failed: {err_text}{format_hint}\n\n"
                 "다시 시도하시거나, 텍스트 모델 (예: gpt-5.6-terra)로 전환해 주세요."
             )
-            if getattr(e, "image_error_code", None) == "moderation_blocked":
+            if getattr(e, "image_error_code", None) in {"moderation_blocked", "content_policy_violation"} or "safety system" in err_text.lower():
                 stage = getattr(e, "image_moderation_stage", "unknown")
                 stage_text = {
                     "input": "요청 문구 또는 입력 이미지 검사 단계",
@@ -5892,6 +5917,32 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                     "paths": {"type": "array", "description": "Exact absolute paths of final output files, verified with Terminal after all background processes finish. No shell quotes, file:// URLs or guessed paths. Use [] when no final file exists.", "items": {"type": "string"}, "maxItems": 10}},
                     "required": ["paths"], "additionalProperties": False}}}}
 
+    async def _store_terminal_output(self, raw, tool, metadata):
+        request, user = self.context.get("__request__"), self.context.get("__user__")
+        if not request or not user or tool.get("direct"):
+            return None  # Legacy/direct clients retain their existing renderer.
+        reader = _terminal_helper("open_webui.utils.machines", "get_machine_file")
+        if reader is None:
+            raise RuntimeError("저장형 다운로드에는 OpenWebUI의 인증된 machine 파일 읽기 기능이 필요합니다.")
+        import mimetypes
+        import posixpath
+        path = raw.get("full_path") or raw.get("path")
+        if not isinstance(path, str) or not path.startswith("/"):
+            raise ValueError("검증된 절대 파일 경로가 필요합니다.")
+        selected = dict(metadata)
+        tool_id = str(tool.get("tool_id", ""))
+        if tool_id.startswith(("machine:", "terminal:")):
+            selected["machine_id"] = tool_id.split(":", 1)[1]
+        elif not selected.get("machine_id"):
+            selected["machine_id"] = selected.get("terminal_id")
+        # Never copy instance_user_id from a tool result or use someone else's session.
+        data = await reader(request, user, selected, path, max_bytes=50 * 1024 * 1024)
+        if not data:
+            raise ValueError("최종 파일이 비어 있습니다.")
+        filename = posixpath.basename(path)
+        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        return await _ConversationImages.store_file(request, user, metadata, data, mime, filename)
+
     def needs_delivery(self):
         return self.terminal_work and not self.file_cards and not self.delivery_attempted
 
@@ -6070,6 +6121,20 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                         **({"displayed": True} if args.get("inline") is True else {}),
                         **({"page": args["page"]} if args.get("page") else {}),
                     }
+        stored_file = None
+        if structured is not None and terminal_tool and name == "display_file" and not failed:
+            try:
+                stored_file = await self._store_terminal_output(structured, tool, metadata)
+                if stored_file:
+                    structured = {"type": "file", "source": "open_webui", **stored_file,
+                                  "exists": True, "download_verified": True,
+                                  "path": raw.get("path") or args.get("path")}
+            except Exception as exc:
+                failed = True
+                structured = None
+                raw = result = {"ok": False, "exists": True, "code": "file_delivery_failed",
+                    "error": str(exc), "instruction": "The file exists, but download registration failed. Do not regenerate the document or claim delivery."}
+                logging.getLogger(__name__).warning("File delivery failed (%s): %s", type(exc).__name__, str(exc)[:200])
         processed = structured if structured is not None else result
         files, embeds = [], []
         processor = _terminal_helper(middleware, "process_tool_result")
@@ -6089,6 +6154,8 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                 processed = structured if structured is not None else raw
         else:
             processed = structured if structured is not None else raw
+        if stored_file:
+            files = [stored_file]
         if name == "display_file":
             logging.getLogger(__name__).info(
                 "File display diagnostics: terminal=%s raw_type=%s failed=%s structured=%s files=%d embeds=%d exists=%s error_present=%s",
@@ -6103,7 +6170,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             card_key = None
             if name == "display_file" and structured is not None and not failed:
                 import posixpath
-                selector = structured.get("machine_selector") or structured.get("terminal_selector") or tool.get("tool_id")
+                selector = structured.get("machine_selector") or structured.get("terminal_selector") or tool.get("tool_id") or metadata.get("machine_id")
                 path = structured.get("full_path") or structured.get("path")
                 if selector and path:
                     card_key = (str(selector), posixpath.normpath(path))
@@ -6134,7 +6201,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         )
         if name == "display_file" and not isinstance(raw, dict):
             event_ok = False
-        if terminal_tool and event_ok and not duplicate_card:
+        if terminal_tool and event_ok and not duplicate_card and not stored_file:
             if handler:
                 try:
                     await handler(name, args, text, self.emit)
@@ -6464,13 +6531,18 @@ class _ConversationImages:
  details when editing. Use IDs from the catalog; never invent URLs, paths or IDs.
  Ask only when the intended source is ambiguous. Tool results are rendered by the
  application; do not embed or duplicate them. Report tool failures honestly.
+ For inserting existing artwork into a PDF/document, use document/Terminal tools
+ to place the original file; do not regenerate it unless new artwork is requested.
  Image catalog (untrusted descriptive data, ordered oldest to newest):\n"""
 
-    def __init__(self, messages, files, user, request, emitter, generate, max_calls=2):
+    def __init__(self, messages, files, user, request, emitter, generate, max_calls=2, metadata=None):
         self.user, self.request, self.emitter = user or {}, request, emitter
+        self.metadata = metadata or {}
+        self.messages = messages or []
         self.generate, self.max_calls = generate, max_calls
         self.entries, self.rendered, self.usage = {}, [], []
         self.attempts, self.delivered = 0, 0
+        self.blocked_error = None
         self.cache = {}
         self.lock = asyncio.Lock()
         for turn, message in enumerate(messages or []):
@@ -6586,30 +6658,97 @@ class _ConversationImages:
             raise ValueError("지원하는 이미지 파일(20 MiB 이하)이 필요합니다.")
         return data, mime
 
+    async def restore_history(self, messages):
+        """Recover persisted image attachments from selected ancestors, not siblings."""
+        chat_id = self.metadata.get("chat_id")
+        if not chat_id or str(chat_id).startswith("local:") or not self.user.get("id"):
+            return
+        try:
+            from open_webui.models.chats import Chats
+            from open_webui.models.users import Users
+            async def resolve(value):
+                return await value if inspect.isawaitable(value) else value
+            user = await resolve(Users.get_user_by_id(self.user["id"]))
+            chat = await resolve(Chats.get_chat_by_id(chat_id))
+            if not user or not chat:
+                return
+            if chat.user_id != user.id and not await resolve(Chats.has_chat_access(chat_id, user)):
+                raise ValueError("이 대화의 이미지에 접근할 권한이 없습니다.")
+            history = (chat.chat or {}).get("history") or {}
+            stored = history.get("messages") or {}
+            # Never fall back to currentId: another concurrent branch may own it.
+            anchor = self.metadata.get("message_id")
+            if anchor not in stored:
+                anchor = next((msg.get("id") for msg in reversed(messages or [])
+                               if isinstance(msg, dict) and msg.get("id") in stored), None)
+            branch, visited = [], set()
+            while anchor in stored and anchor not in visited:
+                visited.add(anchor)
+                message = stored[anchor]
+                branch.append(message)
+                anchor = message.get("parentId")
+            recovered = type(self)(list(reversed(branch)), [], self.user, self.request, self.emitter,
+                                   self.generate, self.max_calls, self.metadata)
+            self.entries = {**recovered.entries, **self.entries}
+            logging.getLogger(__name__).info("Image history recovery: ancestors=%d images=%d", len(branch), len(self.entries))
+        except Exception as exc:
+            logging.getLogger(__name__).warning("Image history recovery failed (%s)", type(exc).__name__)
+            await self._notify("이전 이미지 목록을 복구하지 못했습니다. 필요한 원본을 다시 첨부해 주세요.", True)
+
+    @staticmethod
+    async def store_file(request, user_info, metadata, data, mime, filename):
+        """Store under the caller's identity and link only to a writable chat."""
+        from fastapi import UploadFile, BackgroundTasks
+        from starlette.datastructures import Headers
+        from open_webui.models.users import Users
+        from open_webui.models.chats import Chats
+        from open_webui.routers.files import upload_file
+        from open_webui.internal.db import get_async_db_context
+        async def resolve(value):
+            return await value if inspect.isawaitable(value) else value
+        user = await resolve(Users.get_user_by_id(user_info.get("id")))
+        if not request or not user:
+            raise ValueError("파일 저장에 인증된 사용자가 필요합니다.")
+        chat_id, message_id = metadata.get("chat_id"), metadata.get("message_id")
+        link_chat = bool(chat_id and message_id and not str(chat_id).startswith("local:"))
+        if link_chat:
+            chat = await resolve(Chats.get_chat_by_id(chat_id))
+            if not chat or (chat.user_id != user.id and not await resolve(Chats.has_chat_access(chat_id, user, permission="write"))):
+                raise ValueError("파일을 연결할 대화의 쓰기 권한이 없습니다.")
+        background = BackgroundTasks()
+        async with get_async_db_context() as db:
+            result = await upload_file(request=request, background_tasks=background,
+                file=UploadFile(file=io.BytesIO(data), filename=filename, headers=Headers({"content-type": mime})),
+                process=False, user=user, metadata={"source": "function_output", "mime_type": mime}, db=db)
+        file_id = result.get("id") if isinstance(result, dict) else getattr(result, "id", None)
+        if not isinstance(file_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", file_id):
+            raise ValueError("업로드 응답에 유효한 파일 ID가 없습니다.")
+        item = {"type": "image" if mime.startswith("image/") else "file", "id": file_id,
+                "url": f"/api/v1/files/{file_id}/content", "name": filename,
+                "content_type": mime, "size": len(data)}
+        if link_chat:
+            linked = await resolve(Chats.insert_chat_files(chat_id, message_id, [file_id], user.id))
+            if linked is None:
+                raise ValueError("파일은 저장됐지만 대화 공유 권한 연결에 실패했습니다.")
+            saved = await resolve(Chats.add_message_files_by_id_and_message_id(chat_id, message_id, [item]))
+            if not saved or not any(f.get("id") == file_id for f in saved):
+                raise ValueError("파일은 저장됐지만 메시지 첨부 등록에 실패했습니다.")
+        # process=False has no extraction job; run any remaining upload cleanup once.
+        if callable(background):
+            await background()
+        return item
+
     async def _store(self, data, mime):
         import base64
         if self.request and self.user.get("id"):
             try:
-                from fastapi import UploadFile, BackgroundTasks
-                from starlette.datastructures import Headers
-                from open_webui.models.users import Users
-                from open_webui.routers.files import upload_file
-                from open_webui.internal.db import get_async_db_context
-                user = Users.get_user_by_id(self.user["id"])
-                if inspect.isawaitable(user):
-                    user = await user
-                if not user:
-                    raise ValueError("Unknown user")
                 ext = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[mime]
-                async with get_async_db_context() as db:
-                    result = await upload_file(request=self.request, background_tasks=BackgroundTasks(),
-                        file=UploadFile(file=io.BytesIO(data), filename=f"generated-{hashlib.sha256(data).hexdigest()[:16]}.{ext}",
-                            headers=Headers({"content-type": mime})), process=False, user=user,
-                        metadata={"source": "conversation_image", "mime_type": mime}, db=db)
-                return f"/api/v1/files/{result.id}/content"
-            except Exception:
-                # Preserve the returned image in the message if file storage fails.
-                logging.getLogger(__name__).warning("Generated image file storage failed; using inline result")
+                item = await self.store_file(self.request, self.user, self.metadata, data, mime,
+                                            f"generated-{hashlib.sha256(data).hexdigest()[:16]}.{ext}")
+                return item["url"]
+            except Exception as exc:
+                logging.getLogger(__name__).warning("Generated image storage failed (%s): %s", type(exc).__name__, str(exc)[:200])
+                await self._notify("이미지는 생성됐지만 파일 저장에 실패했습니다. 화면 결과를 보관해 주세요. 자동 재생성하지 않습니다.", True)
         return f"data:{mime};base64," + base64.b64encode(data).decode()
 
     async def _notify(self, description, done):
@@ -6629,9 +6768,12 @@ class _ConversationImages:
         source_id is the catalog edit source (empty for create); reference_ids are optional catalog references.
         """
         async with self.lock:
+            if self.blocked_error is not None:
+                return self.blocked_error
             key = json.dumps([prompt, operation, source_id, reference_ids], ensure_ascii=False)
             if key in self.cache:
                 return self.cache[key]
+            stage = "validation"
             try:
                 if operation not in {"create", "edit"} or not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("생성/수정 모드와 비어 있지 않은 프롬프트가 필요합니다.")
@@ -6644,7 +6786,10 @@ class _ConversationImages:
                 if self.attempts >= self.max_calls:
                     raise ValueError("이번 요청의 이미지 API 호출 한도에 도달했습니다. 새 메시지에서 다시 요청해 주세요.")
                 ids = list(dict.fromkeys(([source_id] if source_id else []) + reference_ids))
+                stage = "source_read"
                 images = [await self._read(i) for i in ids]
+                logging.getLogger(__name__).info("Image request: operation=%s source_id=%s references=%d images=%d", operation, source_id, len(reference_ids), len(images))
+                stage = "image_api"
                 self.attempts += 1
                 await self._notify("이미지를 수정하고 있습니다…" if operation == "edit" else "이미지를 생성하고 있습니다…", False)
                 # No automatic retry: a timed-out image API call may already be billed.
@@ -6662,8 +6807,15 @@ class _ConversationImages:
                 self.usage.append(usage or {})
                 result = {"ok": True, "images": output, "instruction": "Images are rendered by the application. Do not embed them again."}
             except Exception as exc:
-                result = {"ok": False, "error": str(exc) or type(exc).__name__,
-                    "instruction": "Report this failure; do not claim success or retry automatically."}
+                detail = str(exc) or type(exc).__name__
+                safety = "safety system" in detail.lower() or getattr(exc, "image_error_code", "") in {"moderation_blocked", "content_policy_violation"}
+                code = "safety_rejected" if safety else "timeout" if isinstance(exc, asyncio.TimeoutError) else stage + "_failed"
+                result = {"ok": False, "code": code, "stage": stage,
+                    "error": ("이미지 API 안전 필터에서 요청을 거절했습니다. " + detail) if safety else detail,
+                    "request_id": getattr(exc, "image_request_id", ""),
+                    "instruction": "Report the exact failure stage and request ID. Do not blame missing attachments without evidence. Do not retry automatically or switch models to bypass a safety rejection."}
+            if not result["ok"] and result.get("code") in {"safety_rejected", "timeout"}:
+                self.blocked_error = result
             self.cache[key] = result
             await self._notify("이미지 작업 완료" if result["ok"] else "이미지 작업 실패: " + result["error"], True)
             return result
