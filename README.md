@@ -4,8 +4,8 @@ OpenWebUI에서 대화, 이미지 생성, 한글 OCR과 문서 내보내기를 �
 
 | 함수 | 버전 | 간단한 설명 | 다운로드 |
 |---|---|---|---|
-| OpenAI Responses | 1.9.12 | 자동 모델 선택, 이미지 생성·편집, PDF/OCR, Terminal 문서 제작 | [JSON](function-openai_responses.json) |
-| Google Gemini | 1.29.2 | 자동 추론·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
+| OpenAI Responses | 1.10.0 | 자동 모델 선택, 이미지 생성·편집, 원본 PDF/OCR, Terminal 문서 제작 | [JSON](function-openai_responses.json) |
+| Google Gemini | 1.30.0 | 자동 추론·스트리밍 도구 호출·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
 | Gemini RAG Bypass | 1.0.1 | 백엔드 RAG 검색을 우회하고 첨부 원본을 Gemini에 전달하는 필터 | [JSON](function-google_gemini_rag_bypass.json) |
 | EXAONE Auto | 1.0.0 | K-EXAONE 2.5 텍스트 대화의 low/high/max 자동 추론 선택 | [JSON](function-exaone_auto.json) |
 | 한글 문서 내보내기 | 3.4.0 | 답변의 표·수식·이미지 등을 HWPX로 저장 | [JSON](function-한글문서_내보내기.json) |
@@ -41,12 +41,12 @@ OpenAI 자동 모델은 바이트 확인·기존 글 분량 조정에 Luna/low�
 
 ## 파일 전달 · OpenAI · EXAONE
 
-- OpenAI 1.9.12 / Gemini 1.29.2는 **OpenWebUI 0.14.0 이상**을 요구합니다. 인증된 서버 작업실의 `display_file` 결과를 실제로 읽고(최대 50 MiB), 사용자 소유의 OpenWebUI 파일로 저장한 뒤 현재 메시지·대화에 연결합니다. 공유 대화의 읽기 권한을 가진 로그인 사용자는 작업실 세션 대신 저장 파일 URL로 다운로드합니다. 비공개 파일을 공개하거나 다른 사용자의 작업실 권한을 우회하지 않습니다. 개인 Direct 연결은 기존 표시 방식을 유지합니다. 파일 읽기·저장·대화 연결 실패는 전달 실패로 표시하며 문서를 재생성하지 않도록 안내합니다.
+- OpenAI 1.10.0 / Gemini 1.30.0은 **OpenWebUI 0.14.0 이상**을 요구합니다. 인증된 서버 작업실의 `display_file` 결과를 실제로 읽고(최대 50 MiB), 사용자 소유의 OpenWebUI 파일로 저장한 뒤 현재 메시지·대화에 연결합니다. 공유 대화의 읽기 권한을 가진 로그인 사용자는 작업실 세션 대신 저장 파일 URL로 다운로드합니다. 비공개 파일을 공개하거나 다른 사용자의 작업실 권한을 우회하지 않습니다. 개인 Direct 연결은 기존 표시 방식을 유지합니다. 파일 읽기·저장·대화 연결 실패는 전달 실패로 표시하며 문서를 재생성하지 않도록 안내합니다.
 - 이전에 생성된 작업실 카드가 자동 복구되지는 않습니다. 원래 작업실에 파일이 남아 있다면 소유자가 그 대화에서 **기존 파일을 다시 전달**하도록 요청하세요. 공유가 스냅샷 방식이면 공유 내용을 갱신해야 새 첨부가 반영됩니다. 삭제된 작업실 파일을 복원하지는 못합니다.
 - 일반 대화 이미지 도구는 저장된 현재 분기의 조상 메시지에서 이미지 파일 ID를 복구하고, 편집 직전에 파일 읽기 권한을 다시 검사합니다. 분기 식별자가 없으면 다른 분기를 추측해 읽지 않습니다. 업로드 응답의 객체/딕셔너리를 모두 지원하며 생성 이미지는 메시지 첨부로 보존합니다. 저장 실패 시 화면에 보존된 이미지를 안내하고 자동 재생성하지 않습니다. OpenAI 이미지 전용 모델도 저장 이미지의 인증 읽기와 결과 저장을 사용합니다.
 - 이미지 안전 필터 거절·원본 읽기 실패·시간 초과를 구분하고 API 요청 ID를 보존합니다. 안전 거절이나 시간 초과 후에는 같은 요청 안에서 프롬프트를 바꿔도 재호출하지 않습니다. 기존 그림의 PDF 배치는 문서 도구를 사용하도록 안내합니다. 실제 서버 다운로드·공유 계정·유료 API 동작은 별도 확인이 필요합니다.
 
-- OpenAI와 Gemini의 최종 파일은 `deliver_terminal_files`가 Terminal `display_file`로 확인하여 전달합니다. 같은 작업실·같은 경로의 카드는 현재 응답 안에서 최신 결과 하나로 갱신합니다. Terminal 작업 후 카드 없이 응답을 끝내려 하면 호출 횟수 한도 내에서 한 차례 전달 보완을 시도합니다. Gemini 보완 단계는 전달 전용 호출과 최종 답변 호출로 제한하며 생성 명령을 재실행하지 않습니다. Gemini의 Terminal 파일 전달 도구가 활성화되면 안정적인 결과 수집을 위해 비스트리밍으로 처리합니다. 이때 추가 모델 호출이 발생할 수 있으며, 원본·스크립트·중간 파일은 최종 산출물에서 제외하도록 안내합니다. 표시 실패 시 원래 도구 결과와 파일 존재 여부를 모델에 전달하여 경로·백그라운드 작업 완료 상태를 확인하게 합니다. 실패를 성공으로 처리하지 않습니다.
+- OpenAI와 Gemini의 최종 파일은 `deliver_terminal_files`가 Terminal `display_file`로 확인하여 전달합니다. 같은 작업실·같은 경로의 카드는 현재 응답 안에서 최신 결과 하나로 갱신합니다. Terminal 작업 후 카드 없이 응답을 끝내려 하면 호출 횟수 한도 내에서 한 차례 전달 보완을 시도하며, 전달할 파일이 없으면(`paths=[]`) 불필요한 재응답 호출 없이 기존 답변을 유지합니다. Gemini는 `NATIVE_TOOL_STREAMING_SAFE_MODE=false`(기본값)에서 네이티브 도구 호출 시에도 스트리밍 도구 루프를 사용해 첫 응답 지연을 줄이며, 필요 시 `true`로 이전 비스트리밍 SDK AFC 모드로 되돌릴 수 있습니다. 표시 실패 시 원래 도구 결과와 파일 존재 여부를 모델에 전달하여 경로·백그라운드 작업 완료 상태를 확인하게 합니다. 실패를 성공으로 처리하지 않습니다.
 
 - OpenAI는 최신 `base_user_prompt`와 기존 `user_prompt`를 지원합니다. `Logs`의 `Tool diagnostics`, `Tool execution`, `File display diagnostics`에서 도구 전달·호출·파일 표시 단계를 확인할 수 있습니다. 진단에는 도구 인수나 파일 내용을 기록하지 않습니다.
 - OpenAI는 OpenWebUI의 `machine` 도구·프록시·파일 표시 이벤트를 지원하고 기존 `terminal` 연동도 유지합니다.
@@ -54,7 +54,7 @@ OpenAI 자동 모델은 바이트 확인·기존 글 분량 조정에 Luna/low�
 - OpenAI는 대화 기록의 `content: null` 메시지를 빈 내용으로 처리하며, 요청 실패 시 서버 로그에 traceback을 남깁니다.
 - OpenWebUI 0.13.4 내장 시각화(`render_visualization`)의 완료된 호출·결과를 화면에 전달합니다. 모델에서 시각화 도구를 활성화해야 하며, HTML 임베드와 Terminal 파일 표시도 지원합니다.
 - OpenAI의 `gpt-6.2-auto`는 학습지·반복 자료 제작에 Luna/medium을 사용하고, 생기부 분석 등 근거 중심 작업에는 최대 GPT-6.2 Sol/medium을 사용합니다. 명확한 학습지 제작·생기부 요청은 별도 분류 API 호출을 생략합니다. 이미지 생성, `gpt-6-ocr`, Terminal 파일 도구를 지원합니다. 기존 `gpt-6-auto` 모델 목록은 새 이름으로 이전되며 기존 대화의 호출도 호환됩니다.
-- 일반 PDF는 기본 50페이지 미만이면 원본 전달, 이상이면 Mistral OCR을 사용합니다. 긴 PDF에는 `PDF_MISTRAL_API_KEY` 또는 서버 환경변수의 키가 필요합니다. `PDF_MISTRAL_PAGE_THRESHOLD=0`이면 원본 전달을 사용합니다. 해당 모델의 File Upload를 켜고 File Context를 꺼 중복 RAG 주입을 방지하세요.
+- 일반 PDF는 외부 OCR(Mistral 등)을 거치지 않고 `PDF_NATIVE_MAX_MB` 한도 내에서 원본 `input_file`로 OpenAI API에 직접 전달합니다. 해당 모델의 File Upload를 켜고 File Context를 꺼 중복 RAG 주입을 방지하세요. 일반 텍스트 대화에서는 `CONVERSATION_IMAGE_SMART_SELECTION=true`(기본값)로 불필요한 이미지 이력 조회와 도구 주입을 생략하며, 스트리밍 델타 병합·배치 영속화·비동기 파일/이미지 처리를 적용합니다.
 - EXAONE Auto는 텍스트 전용이며 자동 모드에서 분류와 답변 API를 각각 호출합니다. 첨부·도구·이미지는 지원하지 않습니다.
 
 ## 문서 제작과 내보내기

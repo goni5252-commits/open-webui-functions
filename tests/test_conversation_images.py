@@ -395,7 +395,7 @@ class GeminiFullPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(transport.stop)
         self.client = genai.Client(api_key='offline-test-key')
         self.pipe = Gemini.__new__(Gemini)
-        self.pipe.valves = Gemini.Valves(LIVE_PROGRESS_STATUS=False, AUTO_THINKING=False)
+        self.pipe.valves = Gemini.Valves(LIVE_PROGRESS_STATUS=False, AUTO_THINKING=False, NATIVE_TOOL_STREAMING_SAFE_MODE=True)
         self.pipe.log = logging.getLogger('gemini-image-integration')
         self.pipe._request_user = ContextVar('test_image_user', default=None)
         self.pipe._prepare_content = AsyncMock(return_value=([{'role':'user','parts':[{'text':'original request'}]}], None))

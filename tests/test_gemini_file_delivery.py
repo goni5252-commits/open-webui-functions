@@ -35,7 +35,7 @@ class GeminiFileDeliveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_delivery_recovers_without_replaying_creation(self):
         self.pipe.valves.ENABLE_CONVERSATION_IMAGES = False
         self.pipe.valves.AUTO_GOOGLE_SEARCH = False
-        self.pipe.valves.NATIVE_TOOL_STREAMING_SAFE_MODE = False
+        self.pipe.valves.NATIVE_TOOL_STREAMING_SAFE_MODE = True
         self.pipe._get_client = lambda: self.client
         t = self.types
         def call(name, args):
