@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.30.0
+version: 1.30.1
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -8970,9 +8970,11 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             try:
                 stored_file = await self._store_terminal_output(structured, tool, metadata)
                 if stored_file:
+                    workspace_path = raw.get("full_path") or raw.get("path") or args.get("path")
                     structured = {"type": "file", "source": "open_webui", **stored_file,
                                   "exists": True, "download_verified": True,
-                                  "path": raw.get("path") or args.get("path")}
+                                  "path": stored_file["url"],
+                                  **({"workspace_path": workspace_path} if workspace_path else {})}
             except Exception as exc:
                 failed = True
                 structured = None
@@ -9015,7 +9017,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             if name == "display_file" and structured is not None and not failed:
                 import posixpath
                 selector = structured.get("machine_selector") or structured.get("terminal_selector") or tool.get("tool_id") or metadata.get("machine_id")
-                path = structured.get("full_path") or structured.get("path")
+                path = structured.get("workspace_path") or structured.get("full_path") or structured.get("path")
                 if selector and path:
                     card_key = (str(selector), posixpath.normpath(path))
                     self.displayed_calls.add(call["call_id"])

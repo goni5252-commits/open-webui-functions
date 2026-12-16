@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.14.0
-version: 1.10.0
+version: 1.10.1
 license: MIT
 """
 
@@ -6226,9 +6226,11 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             try:
                 stored_file = await self._store_terminal_output(structured, tool, metadata)
                 if stored_file:
+                    workspace_path = raw.get("full_path") or raw.get("path") or args.get("path")
                     structured = {"type": "file", "source": "open_webui", **stored_file,
                                   "exists": True, "download_verified": True,
-                                  "path": raw.get("path") or args.get("path")}
+                                  "path": stored_file["url"],
+                                  **({"workspace_path": workspace_path} if workspace_path else {})}
             except Exception as exc:
                 failed = True
                 structured = None
@@ -6271,7 +6273,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             if name == "display_file" and structured is not None and not failed:
                 import posixpath
                 selector = structured.get("machine_selector") or structured.get("terminal_selector") or tool.get("tool_id") or metadata.get("machine_id")
-                path = structured.get("full_path") or structured.get("path")
+                path = structured.get("workspace_path") or structured.get("full_path") or structured.get("path")
                 if selector and path:
                     card_key = (str(selector), posixpath.normpath(path))
                     self.displayed_calls.add(call["call_id"])

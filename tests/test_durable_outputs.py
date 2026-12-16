@@ -114,10 +114,22 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(m, '_terminal_helper', side_effect=lambda module,name: reader if name=='get_machine_file' else None), patch.object(m._ConversationImages,'store_file',store):
             result = await bridge.execute({'name':'display_file','call_id':'c','arguments':'{"path":"/out/a.pdf"}'},tool)
         self.assertTrue(json.loads(result)['download_verified'])
+        parsed_card = json.loads(result)
+        self.assertEqual(parsed_card['source'], 'open_webui')
+        self.assertEqual(parsed_card['path'], '/api/v1/files/persisted/content')
+        self.assertEqual(parsed_card['workspace_path'], '/out/a.pdf')
         self.assertEqual(bridge.output[1]['files'],[saved])
         self.assertNotIn('instance_user_id',reader.call_args.args[2])
         self.assertIn('c',bridge.displayed_calls)
         self.assertFalse(any(c.args[0]['type']=='machine:display_file' for c in bridge.emitter.call_args_list))
+        # Re-displaying the same workspace path with a newly stored file ID replaces the single card.
+        saved2 = {'type':'file','id':'persisted2','url':'/api/v1/files/persisted2/content','name':'a.pdf'}
+        store.return_value = saved2
+        with patch.object(m, '_terminal_helper', side_effect=lambda module,name: reader if name=='get_machine_file' else None), patch.object(m._ConversationImages,'store_file',store):
+            result2 = await bridge.execute({'name':'display_file','call_id':'c2','arguments':'{"path":"/out/a.pdf"}'},tool)
+        self.assertEqual(json.loads(result2)['path'], '/api/v1/files/persisted2/content')
+        self.assertEqual(len(bridge.output), 2)
+        self.assertEqual(bridge.output[1]['files'], [saved2])
 
     async def test_delivery_read_failure_cannot_be_success_card(self):
         bridge = m._TerminalBridge(AsyncMock(), {'__request__':object(),'__user__':{'id':'user'},'__metadata__':{'chat_id':'chat','machine_id':'one'}})
