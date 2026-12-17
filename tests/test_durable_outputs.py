@@ -157,6 +157,94 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('/api/v1/files/output/content', result)
         self.assertNotIn('base64',result)
 
+    async def test_hwpx_display_file_generates_safe_html_preview_and_keeps_original_attachment(self):
+        import io
+        import zipfile
+        buf = io.BytesIO()
+        header_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head">'
+            '<hh:refList>'
+            '<hh:charProperties><hh:charPr id="1" height="1600" textColor="#1E3A8A"><hh:bold/></hh:charPr></hh:charProperties>'
+            '<hh:paraProperties><hh:paraPr id="1"><hh:align horizontal="CENTER"/></hh:paraPr></hh:paraProperties>'
+            '<hh:borderFills><hh:borderFill id="2"><hh:fillBrush><hh:winBrush faceColor="#E5E7EB"/></hh:fillBrush></hh:borderFill></hh:borderFills>'
+            '</hh:refList></hh:head>'
+        )
+        section_xml = (
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" '
+            'xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" '
+            'xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core">'
+            '<hp:p paraPrIDRef="1"><hp:run charPrIDRef="1"><hp:t>가정통신문 &lt;script&gt;alert(1)&lt;/script&gt;</hp:t></hp:run></hp:p>'
+            '<hp:p><hp:run><hp:pic><hc:img binaryItemIDRef="logo"/></hp:pic></hp:run></hp:p>'
+            '<hp:p><hp:run><hp:tbl>'
+            '<hp:tr><hp:tc borderFillIDRef="2"><hp:cellSpan colSpan="2" rowSpan="1"/><hp:subList><hp:p><hp:run><hp:t>구분</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr>'
+            '<hp:tr><hp:tc><hp:cellSpan colSpan="1" rowSpan="2"/><hp:subList><hp:p><hp:run><hp:t>출결</hp:t></hp:run></hp:p></hp:subList></hp:tc>'
+            '<hp:tc><hp:subList><hp:p><hp:run><hp:t>증빙서류 안내</hp:t></hp:run></hp:p></hp:subList></hp:tc></hp:tr>'
+            '</hp:tbl></hp:run></hp:p>'
+            '</hs:sec>'
+        )
+        with zipfile.ZipFile(buf, 'w') as zf:
+            zf.writestr('Contents/header.xml', header_xml)
+            zf.writestr('Contents/section0.xml', section_xml)
+            zf.writestr('BinData/logo.png', PNG)
+        hwpx_bytes = buf.getvalue()
+
+        bridge = m._TerminalBridge(AsyncMock(), {'__request__':object(),'__user__':{'id':'user'},'__metadata__':{'chat_id':'chat','message_id':'msg','machine_id':'selected'}})
+        tool = {'type':'machine','tool_id':'machine:selected','callable':AsyncMock(return_value={'exists':True,'path':'/out/notice.hwpx'})}
+        reader = AsyncMock(return_value=hwpx_bytes)
+        captured_calls = []
+        async def fake_store(request, user_info, metadata, data, mime, filename, *, attach_to_message=True):
+            captured_calls.append((filename, mime, data, attach_to_message))
+            if mime == 'text/html':
+                return {'type':'file','id':'preview-1','url':'/api/v1/files/preview-1/content','name':filename,'content_type':mime,'size':len(data)}
+            return {'type':'file','id':'orig-hwpx','url':'/api/v1/files/orig-hwpx/content','name':filename,'content_type':mime,'size':len(data)}
+
+        with patch.object(m, '_terminal_helper', side_effect=lambda module,name: reader if name=='get_machine_file' else None), patch.object(m._ConversationImages,'store_file',fake_store):
+            result = await bridge.execute({'name':'display_file','call_id':'c-hwpx','arguments':'{"path":"/out/notice.hwpx"}'}, tool)
+
+        parsed = json.loads(result)
+        self.assertEqual(len(captured_calls), 2)
+        self.assertEqual(captured_calls[0][0], 'notice.hwpx')
+        self.assertTrue(captured_calls[0][3])  # Original HWPX attached to message chips
+        self.assertEqual(captured_calls[1][1], 'text/html')
+        self.assertFalse(captured_calls[1][3])  # HTML preview NOT duplicated in message chips
+        html_text = captured_calls[1][2].decode('utf-8')
+        self.assertNotIn('<script>', html_text)
+        self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', html_text)
+        self.assertIn('text-align:center', html_text)
+        self.assertIn('<strong>', html_text)
+        self.assertIn('background-color:#E5E7EB', html_text)
+        self.assertIn('colspan="2"', html_text)
+        self.assertIn('rowspan="2"', html_text)
+        self.assertIn('data:image/png;base64,', html_text)
+        self.assertEqual(parsed['source'], 'open_webui')
+        self.assertEqual(parsed['path'], '/api/v1/files/preview-1/content')
+        self.assertTrue(parsed['name'].endswith('.html'))
+        self.assertEqual(parsed['preview_type'], 'html')
+        self.assertEqual(parsed['original_file']['id'], 'orig-hwpx')
+        self.assertEqual(bridge.output[1]['files'][0]['id'], 'orig-hwpx')
+
+        # Corrupt/non-ZIP HWPX falls back to original stored file without failing delivery.
+        reader.return_value = b'not-a-zip'
+        captured_calls.clear()
+        with patch.object(m, '_terminal_helper', side_effect=lambda module,name: reader if name=='get_machine_file' else None), patch.object(m._ConversationImages,'store_file',fake_store):
+            fallback = json.loads(await bridge.execute({'name':'display_file','call_id':'c-hwpx-2','arguments':'{"path":"/out/notice.hwpx"}'}, tool))
+        self.assertEqual(len(captured_calls), 1)
+        self.assertEqual(fallback['path'], '/api/v1/files/orig-hwpx/content')
+        self.assertEqual(len(bridge.output), 2)  # Same workspace_path replaced the single card!
+
+    async def test_store_file_preview_links_chat_access_without_message_attachment(self):
+        modules = self.modules({'id': 'preview-file'})
+        with patch.dict(sys.modules, modules):
+            item = await m._ConversationImages.store_file(
+                object(), {'id': 'user'}, {'chat_id': 'chat', 'message_id': 'msg'},
+                b'<html>preview</html>', 'text/html', 'doc.hwpx (미리보기).html', attach_to_message=False
+            )
+        self.assertEqual(item['url'], '/api/v1/files/preview-file/content')
+        self.chats.insert_chat_files.assert_awaited_once_with('chat', 'msg', ['preview-file'], 'user')
+        self.chats.add_message_files_by_id_and_message_id.assert_not_awaited()
+
 
 if __name__ == '__main__':
     unittest.main()

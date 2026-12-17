@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.14.0
-version: 1.10.1
+version: 1.10.2
 license: MIT
 """
 
@@ -5993,10 +5993,381 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                     "paths": {"type": "array", "description": "Exact absolute paths of final output files, verified with Terminal after all background processes finish. No shell quotes, file:// URLs or guessed paths. Use [] when no final file exists.", "items": {"type": "string"}, "maxItems": 10}},
                     "required": ["paths"], "additionalProperties": False}}}}
 
+    @staticmethod
+    def _render_hwpx_preview_html(data: bytes, filename: str) -> bytes | None:
+        """Render an HWPX ZIP/XML package into a self-contained, XSS-safe A4 HTML preview."""
+        import base64
+        import html as _html
+        import posixpath
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        if not data or not data.startswith(b"PK"):
+            return None
+
+        def local_name(tag: str) -> str:
+            return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+        def valid_hex_color(value: str | None) -> str:
+            if not isinstance(value, str):
+                return ""
+            v = value.strip()
+            return v if re.fullmatch(r"#[0-9A-Fa-f]{6}", v) else ""
+
+        xml_budget = 16 * 1024 * 1024
+        xml_used = 0
+
+        def read_zip_xml(zf: zipfile.ZipFile, name: str):
+            nonlocal xml_used
+            info = zf.getinfo(name)
+            if info.file_size > xml_budget - xml_used:
+                return None
+            raw_xml = zf.read(name)
+            xml_used += len(raw_xml)
+            try:
+                return ET.fromstring(raw_xml)
+            except Exception:
+                return None
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(data), "r") as zf:
+                names = zf.namelist()
+                section_names = [n for n in names if re.search(r"(^|/)section\d+\.xml$", n, re.I)]
+                section_names.sort(key=lambda n: (int(m.group(1)) if (m := re.search(r"section(\d+)\.xml$", n, re.I)) else 10**9, n))
+                if not section_names:
+                    return None
+
+                # Parse optional header.xml styling (font size, bold, text color, alignment, cell fill).
+                char_styles: dict[str, dict[str, Any]] = {}
+                para_align: dict[str, str] = {}
+                cell_fills: dict[str, str] = {}
+                header_name = next((n for n in names if re.search(r"(^|/)header\.xml$", n, re.I)), None)
+                if header_name:
+                    hroot = read_zip_xml(zf, header_name)
+                    if hroot is not None:
+                        for elem in hroot.iter():
+                            tag = local_name(str(elem.tag)).lower()
+                            if tag == "charpr":
+                                cid = elem.attrib.get("id")
+                                if cid is None:
+                                    continue
+                                style: dict[str, Any] = {}
+                                try:
+                                    h = int(elem.attrib.get("height", "0"))
+                                    if 500 <= h <= 7200:
+                                        style["pt"] = round(h / 100.0, 1)
+                                except ValueError:
+                                    pass
+                                tc = valid_hex_color(elem.attrib.get("textColor"))
+                                if tc and tc.lower() not in {"#000000", "#ffffff"}:
+                                    style["color"] = tc
+                                for ch in elem:
+                                    ct = local_name(str(ch.tag)).lower()
+                                    if ct == "bold":
+                                        style["bold"] = True
+                                    elif ct == "italic":
+                                        style["italic"] = True
+                                    elif ct == "underline" and str(ch.attrib.get("type", "")).upper() not in {"", "NONE"}:
+                                        style["underline"] = True
+                                char_styles[cid] = style
+                            elif tag == "parapr":
+                                pid = elem.attrib.get("id")
+                                if pid is None:
+                                    continue
+                                for ch in elem:
+                                    if local_name(str(ch.tag)).lower() == "align":
+                                        hz = str(ch.attrib.get("horizontal", "")).upper()
+                                        if hz in {"CENTER", "RIGHT", "JUSTIFY"}:
+                                            para_align[pid] = hz.lower()
+                            elif tag == "borderfill":
+                                bid = elem.attrib.get("id")
+                                if bid is None:
+                                    continue
+                                for ch in elem.iter():
+                                    if local_name(str(ch.tag)).lower() == "winbrush":
+                                        fc = valid_hex_color(ch.attrib.get("faceColor"))
+                                        if fc and fc.lower() != "#ffffff":
+                                            cell_fills[bid] = fc
+                                            break
+
+                # Map manifest IDs and BinData entries for inline image embedding.
+                manifest_map: dict[str, str] = {}
+                for mname in names:
+                    low = mname.lower()
+                    if not (low.endswith(".hpf") or low.endswith("manifest.xml")):
+                        continue
+                    mroot = read_zip_xml(zf, mname)
+                    if mroot is None:
+                        continue
+                    for elem in mroot.iter():
+                        attrs = {local_name(str(k)).lower(): str(v) for k, v in elem.attrib.items()}
+                        item_id = attrs.get("id") or attrs.get("itemid")
+                        href = attrs.get("href") or attrs.get("src")
+                        if item_id and href:
+                            manifest_map[item_id] = href.replace("\\", "/")
+
+                img_mimes = {
+                    ".png": "image/png",
+                    ".jpg": "image/jpeg",
+                    ".jpeg": "image/jpeg",
+                    ".webp": "image/webp",
+                    ".gif": "image/gif",
+                }
+                bin_lookup: dict[str, str] = {}
+                for n in names:
+                    norm = n.replace("\\", "/")
+                    if "bindata/" in norm.lower() or "binarydata/" in norm.lower():
+                        base = posixpath.basename(norm)
+                        stem = posixpath.splitext(base)[0]
+                        bin_lookup[norm] = n
+                        bin_lookup[base] = n
+                        bin_lookup[stem] = n
+
+                img_cache: dict[str, str] = {}
+                img_count = 0
+                img_bytes_used = 0
+
+                def resolve_img_tag(ref: str) -> str:
+                    nonlocal img_count, img_bytes_used
+                    if not ref or img_count >= 16:
+                        return ""
+                    if ref in img_cache:
+                        return img_cache[ref]
+                    candidates = [ref, manifest_map.get(ref, "")]
+                    zip_entry = None
+                    for cand in candidates:
+                        c = str(cand or "").replace("\\", "/").strip()
+                        if not c:
+                            continue
+                        zip_entry = bin_lookup.get(c) or bin_lookup.get(posixpath.basename(c)) or bin_lookup.get(posixpath.splitext(posixpath.basename(c))[0])
+                        if zip_entry:
+                            break
+                    if not zip_entry:
+                        return ""
+                    ext = posixpath.splitext(zip_entry)[1].lower()
+                    mime = img_mimes.get(ext)
+                    if not mime:
+                        return ""
+                    info = zf.getinfo(zip_entry)
+                    if info.file_size <= 0 or info.file_size > 1_500_000 or img_bytes_used + info.file_size > 3_000_000:
+                        return ""
+                    raw_img = zf.read(zip_entry)
+                    img_bytes_used += len(raw_img)
+                    img_count += 1
+                    tag = f'<img class="hwpx-img" src="data:{mime};base64,{base64.b64encode(raw_img).decode("ascii")}" alt="" />'
+                    img_cache[ref] = tag
+                    return tag
+
+                has_content = False
+
+                def render_text_elem(t_elem) -> str:
+                    parts: list[str] = []
+                    if t_elem.text:
+                        parts.append(_html.escape(t_elem.text))
+                    for ch in t_elem:
+                        ct = local_name(str(ch.tag)).lower()
+                        if ct in {"linebreak", "br"}:
+                            parts.append("<br/>")
+                        elif ct == "tab":
+                            parts.append("&emsp;")
+                        elif ct in {"nospace", "hypen", "hyphen"}:
+                            parts.append("-" if "hyp" in ct else "")
+                        elif ch.text:
+                            parts.append(_html.escape(ch.text))
+                        if ch.tail:
+                            parts.append(_html.escape(ch.tail))
+                    return "".join(parts)
+
+                def wrap_char_style(text_html: str, char_id: str | None) -> str:
+                    if not text_html:
+                        return ""
+                    st = char_styles.get(char_id or "") if char_id else None
+                    if not st:
+                        return text_html
+                    css: list[str] = []
+                    pt = st.get("pt")
+                    if pt and abs(pt - 10.0) >= 1.0:
+                        css.append(f"font-size:{min(max(pt, 8.0), 28.0):.1f}pt")
+                    if st.get("color"):
+                        css.append(f"color:{st['color']}")
+                    if st.get("underline"):
+                        css.append("text-decoration:underline")
+                    out = text_html
+                    if st.get("bold"):
+                        out = f"<strong>{out}</strong>"
+                    if st.get("italic"):
+                        out = f"<em>{out}</em>"
+                    if css:
+                        out = f'<span style="{";".join(css)}">{out}</span>'
+                    return out
+
+                def render_table(tbl_elem, depth: int = 0) -> str:
+                    nonlocal has_content
+                    if depth > 4:
+                        return ""
+                    rows_html: list[str] = []
+                    for tr in list(tbl_elem):
+                        if local_name(str(tr.tag)).lower() not in {"tr", "row"}:
+                            continue
+                        cells_html: list[str] = []
+                        for tc in list(tr):
+                            if local_name(str(tc.tag)).lower() not in {"tc", "cell"}:
+                                continue
+                            colspan, rowspan = 1, 1
+                            bg = cell_fills.get(tc.attrib.get("borderFillIDRef", ""), "")
+                            sub_blocks: list[str] = []
+                            for ch in list(tc):
+                                ct = local_name(str(ch.tag)).lower()
+                                if ct == "cellspan":
+                                    try:
+                                        colspan = max(1, min(100, int(ch.attrib.get("colSpan", "1"))))
+                                        rowspan = max(1, min(100, int(ch.attrib.get("rowSpan", "1"))))
+                                    except ValueError:
+                                        pass
+                                elif ct == "sublist":
+                                    sub_blocks.append(render_container(ch, depth + 1))
+                                elif ct == "p":
+                                    sub_blocks.append(render_paragraph(ch, depth + 1))
+                            attrs: list[str] = []
+                            if colspan > 1:
+                                attrs.append(f'colspan="{colspan}"')
+                            if rowspan > 1:
+                                attrs.append(f'rowspan="{rowspan}"')
+                            if bg:
+                                attrs.append(f'style="background-color:{bg}"')
+                            attr_str = (" " + " ".join(attrs)) if attrs else ""
+                            cell_body = "".join(sub_blocks) or "&nbsp;"
+                            cells_html.append(f"<td{attr_str}>{cell_body}</td>")
+                        if cells_html:
+                            rows_html.append("<tr>" + "".join(cells_html) + "</tr>")
+                    if not rows_html:
+                        return ""
+                    has_content = True
+                    return '<div class="hwpx-tbl-wrap"><table class="hwpx-tbl">' + "".join(rows_html) + "</table></div>"
+
+                def render_paragraph(p_elem, depth: int = 0) -> str:
+                    nonlocal has_content
+                    align = para_align.get(p_elem.attrib.get("paraPrIDRef", ""), "")
+                    p_attr = f' style="text-align:{align}"' if align else ""
+                    out_blocks: list[str] = []
+                    inline_buf: list[str] = []
+
+                    def flush_inline():
+                        nonlocal has_content
+                        if not inline_buf:
+                            return
+                        joined = "".join(inline_buf)
+                        inline_buf.clear()
+                        if joined.strip():
+                            has_content = True
+                            out_blocks.append(f"<p{p_attr}>{joined}</p>")
+
+                    for child in list(p_elem):
+                        ct = local_name(str(child.tag)).lower()
+                        if ct == "run":
+                            char_id = child.attrib.get("charPrIDRef")
+                            for rch in list(child):
+                                rt = local_name(str(rch.tag)).lower()
+                                if rt == "t":
+                                    inline_buf.append(wrap_char_style(render_text_elem(rch), char_id))
+                                elif rt in {"tbl", "table"}:
+                                    flush_inline()
+                                    tbl_html = render_table(rch, depth)
+                                    if tbl_html:
+                                        out_blocks.append(tbl_html)
+                                elif rt == "pic":
+                                    img_ref = ""
+                                    for sub in rch.iter():
+                                        for rk, rv in sub.attrib.items():
+                                            if local_name(str(rk)).lower() in {"binaryitemidref", "bindataidref", "itemidref"} and rv:
+                                                img_ref = rv
+                                                break
+                                        if img_ref:
+                                            break
+                                    img_html = resolve_img_tag(img_ref)
+                                    if img_html:
+                                        has_content = True
+                                        inline_buf.append(img_html)
+                                elif rt in {"rect", "container", "drawtext", "textbox"}:
+                                    for sub in rch.iter():
+                                        if local_name(str(sub.tag)).lower() == "sublist":
+                                            flush_inline()
+                                            out_blocks.append(render_container(sub, depth + 1))
+                        elif ct in {"tbl", "table"}:
+                            flush_inline()
+                            tbl_html = render_table(child, depth)
+                            if tbl_html:
+                                out_blocks.append(tbl_html)
+                        elif ct == "t":
+                            inline_buf.append(render_text_elem(child))
+
+                    flush_inline()
+                    return "".join(out_blocks)
+
+                def render_container(container, depth: int = 0) -> str:
+                    blocks: list[str] = []
+                    for child in list(container):
+                        ct = local_name(str(child.tag)).lower()
+                        if ct == "p":
+                            blocks.append(render_paragraph(child, depth))
+                        elif ct in {"tbl", "table"}:
+                            blocks.append(render_table(child, depth))
+                        elif ct in {"sec", "sublist"}:
+                            blocks.append(render_container(child, depth))
+                    return "".join(blocks)
+
+                sections_html: list[str] = []
+                for idx, sec_name in enumerate(section_names):
+                    sroot = read_zip_xml(zf, sec_name)
+                    if sroot is None:
+                        continue
+                    sec_body = render_container(sroot, 0)
+                    if sec_body:
+                        if idx > 0:
+                            sections_html.append('<hr class="hwpx-sec-sep"/>')
+                        sections_html.append(sec_body)
+
+                if not has_content or not sections_html:
+                    return None
+
+                safe_title = _html.escape(filename or "document.hwpx", quote=True)
+                doc_html = (
+                    "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"/>"
+                    f"<title>{safe_title}</title>"
+                    "<style>"
+                    "*{box-sizing:border-box}"
+                    "body{margin:0;padding:12px;background:#f3f4f6;color:#111827;"
+                    "font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;"
+                    "font-size:10.5pt;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere}"
+                    ".hwpx-note{max-width:780px;margin:0 auto 10px;padding:8px 12px;border-radius:8px;"
+                    "background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:12px;line-height:1.45}"
+                    ".hwpx-page{max-width:780px;margin:0 auto;padding:28px 34px;background:#ffffff;"
+                    "border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.06)}"
+                    ".hwpx-page p{margin:0 0 6px}"
+                    ".hwpx-tbl-wrap{overflow-x:auto;margin:10px 0}"
+                    ".hwpx-tbl{width:100%;border-collapse:collapse;font-size:9.5pt}"
+                    ".hwpx-tbl td{border:1px solid #9ca3af;padding:5px 8px;vertical-align:middle}"
+                    ".hwpx-tbl td p{margin:0 0 3px}.hwpx-tbl td p:last-child{margin-bottom:0}"
+                    ".hwpx-img{max-width:100%;height:auto;display:inline-block;vertical-align:middle;margin:4px 0}"
+                    ".hwpx-sec-sep{border:0;border-top:1px dashed #cbd5e1;margin:20px 0}"
+                    "</style></head><body>"
+                    "<div class=\"hwpx-note\">한글(HWPX) 내용·표 미리보기입니다. "
+                    "편집 가능한 원본 <strong>.hwpx</strong> 파일은 상단 첨부 파일에서 내려받으세요. "
+                    "(실제 한글 앱의 글꼴·여백·쪽 나눔과는 다를 수 있습니다.)</div>"
+                    f"<main class=\"hwpx-page\">{''.join(sections_html)}</main>"
+                    "</body></html>"
+                )
+                encoded = doc_html.encode("utf-8")
+                if len(encoded) > 4_500_000:
+                    return None
+                return encoded
+        except Exception:
+            return None
+
     async def _store_terminal_output(self, raw, tool, metadata):
         request, user = self.context.get("__request__"), self.context.get("__user__")
         if not request or not user or tool.get("direct"):
-            return None  # Legacy/direct clients retain their existing renderer.
+            return None, None  # Legacy/direct clients retain their existing renderer.
         reader = _terminal_helper("open_webui.utils.machines", "get_machine_file")
         if reader is None:
             raise RuntimeError("저장형 다운로드에는 OpenWebUI의 인증된 machine 파일 읽기 기능이 필요합니다.")
@@ -6017,7 +6388,19 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             raise ValueError("최종 파일이 비어 있습니다.")
         filename = posixpath.basename(path)
         mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        return await _ConversationImages.store_file(request, user, metadata, data, mime, filename)
+        stored_file = await _ConversationImages.store_file(request, user, metadata, data, mime, filename)
+        preview_file = None
+        if filename.lower().endswith(".hwpx"):
+            try:
+                html_bytes = await asyncio.to_thread(self._render_hwpx_preview_html, data, filename)
+                if html_bytes:
+                    preview_file = await _ConversationImages.store_file(
+                        request, user, metadata, html_bytes, "text/html",
+                        filename + " (미리보기).html", attach_to_message=False,
+                    )
+            except Exception as exc:
+                logging.getLogger(__name__).warning("HWPX preview generation skipped (%s)", type(exc).__name__)
+        return stored_file, preview_file
 
     def needs_delivery(self):
         return self.terminal_work and not self.file_cards and not self.delivery_attempted
@@ -6224,13 +6607,15 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         stored_file = None
         if structured is not None and terminal_tool and name == "display_file" and not failed:
             try:
-                stored_file = await self._store_terminal_output(structured, tool, metadata)
+                stored_file, preview_file = await self._store_terminal_output(structured, tool, metadata)
                 if stored_file:
                     workspace_path = raw.get("full_path") or raw.get("path") or args.get("path")
-                    structured = {"type": "file", "source": "open_webui", **stored_file,
+                    card_file = preview_file or stored_file
+                    structured = {"type": "file", "source": "open_webui", **card_file,
                                   "exists": True, "download_verified": True,
-                                  "path": stored_file["url"],
-                                  **({"workspace_path": workspace_path} if workspace_path else {})}
+                                  "path": card_file["url"],
+                                  **({"workspace_path": workspace_path} if workspace_path else {}),
+                                  **({"original_file": stored_file, "preview_type": "html"} if preview_file else {})}
             except Exception as exc:
                 failed = True
                 structured = None
@@ -6807,7 +7192,7 @@ class _ConversationImages:
             await self._notify("이전 이미지 목록을 복구하지 못했습니다. 필요한 원본을 다시 첨부해 주세요.", True)
 
     @staticmethod
-    async def store_file(request, user_info, metadata, data, mime, filename):
+    async def store_file(request, user_info, metadata, data, mime, filename, *, attach_to_message=True):
         """Store under the caller's identity and link only to a writable chat."""
         from fastapi import UploadFile, BackgroundTasks
         from starlette.datastructures import Headers
@@ -6841,9 +7226,10 @@ class _ConversationImages:
             linked = await resolve(Chats.insert_chat_files(chat_id, message_id, [file_id], user.id))
             if linked is None:
                 raise ValueError("파일은 저장됐지만 대화 공유 권한 연결에 실패했습니다.")
-            saved = await resolve(Chats.add_message_files_by_id_and_message_id(chat_id, message_id, [item]))
-            if not saved or not any(f.get("id") == file_id for f in saved):
-                raise ValueError("파일은 저장됐지만 메시지 첨부 등록에 실패했습니다.")
+            if attach_to_message:
+                saved = await resolve(Chats.add_message_files_by_id_and_message_id(chat_id, message_id, [item]))
+                if not saved or not any(f.get("id") == file_id for f in saved):
+                    raise ValueError("파일은 저장됐지만 메시지 첨부 등록에 실패했습니다.")
         # process=False has no extraction job; run any remaining upload cleanup once.
         if callable(background):
             await background()
