@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.30.2
+version: 1.30.3
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -8470,7 +8470,7 @@ class _ConversationImages:
             await self._notify("이전 이미지 목록을 복구하지 못했습니다. 필요한 원본을 다시 첨부해 주세요.", True)
 
     @staticmethod
-    async def store_file(request, user_info, metadata, data, mime, filename, *, attach_to_message=True):
+    async def store_file(request, user_info, metadata, data, mime, filename, *, attach_to_message=True, emitter=None):
         """Store under the caller's identity and link only to a writable chat."""
         from fastapi import UploadFile, BackgroundTasks
         from starlette.datastructures import Headers
@@ -8500,6 +8500,7 @@ class _ConversationImages:
         item = {"type": "image" if mime.startswith("image/") else "file", "id": file_id,
                 "url": f"/api/v1/files/{file_id}/content", "name": filename,
                 "content_type": mime, "size": len(data)}
+        emitted_files = None
         if link_chat:
             linked = await resolve(Chats.insert_chat_files(chat_id, message_id, [file_id], user.id))
             if linked is None:
@@ -8508,6 +8509,14 @@ class _ConversationImages:
                 saved = await resolve(Chats.add_message_files_by_id_and_message_id(chat_id, message_id, [item]))
                 if not saved or not any(f.get("id") == file_id for f in saved):
                     raise ValueError("파일은 저장됐지만 메시지 첨부 등록에 실패했습니다.")
+                emitted_files = saved
+        elif attach_to_message:
+            emitted_files = [item]
+        if emitted_files and emitter:
+            try:
+                await emitter({"type": "chat:message:files", "data": {"files": emitted_files}})
+            except Exception:
+                pass
         # process=False has no extraction job; run any remaining upload cleanup once.
         if callable(background):
             await background()
@@ -9007,6 +9016,13 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                     return None
 
                 safe_title = _html.escape(filename or "document.hwpx", quote=True)
+                dl_btn = ""
+                if len(data) <= 3_000_000:
+                    hwpx_b64 = base64.b64encode(data).decode("ascii")
+                    dl_btn = (
+                        f'<a class="hwpx-dl" href="data:application/octet-stream;base64,{hwpx_b64}" '
+                        f'download="{safe_title}">&#11015; {safe_title} 원본 다운로드</a>'
+                    )
                 doc_html = (
                     "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"/>"
                     f"<title>{safe_title}</title>"
@@ -9015,8 +9031,12 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                     "body{margin:0;padding:12px;background:#f3f4f6;color:#111827;"
                     "font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;"
                     "font-size:10.5pt;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere}"
-                    ".hwpx-note{max-width:780px;margin:0 auto 10px;padding:8px 12px;border-radius:8px;"
-                    "background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:12px;line-height:1.45}"
+                    ".hwpx-bar{max-width:780px;margin:0 auto 10px;padding:9px 12px;border-radius:8px;"
+                    "background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:12px;line-height:1.45;"
+                    "display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}"
+                    ".hwpx-dl{display:inline-flex;align-items:center;gap:5px;padding:5px 11px;border-radius:6px;"
+                    "background:#2563eb;color:#ffffff;text-decoration:none;font-weight:600;font-size:12px;white-space:nowrap}"
+                    ".hwpx-dl:hover{background:#1d4ed8}"
                     ".hwpx-page{max-width:780px;margin:0 auto;padding:28px 34px;background:#ffffff;"
                     "border:1px solid #e5e7eb;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.06)}"
                     ".hwpx-page p{margin:0 0 6px}"
@@ -9027,14 +9047,15 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                     ".hwpx-img{max-width:100%;height:auto;display:inline-block;vertical-align:middle;margin:4px 0}"
                     ".hwpx-sec-sep{border:0;border-top:1px dashed #cbd5e1;margin:20px 0}"
                     "</style></head><body>"
-                    "<div class=\"hwpx-note\">한글(HWPX) 내용·표 미리보기입니다. "
-                    "편집 가능한 원본 <strong>.hwpx</strong> 파일은 상단 첨부 파일에서 내려받으세요. "
-                    "(실제 한글 앱의 글꼴·여백·쪽 나눔과는 다를 수 있습니다.)</div>"
+                    "<div class=\"hwpx-bar\"><span>한글(HWPX) 내용·표 미리보기입니다. "
+                    "편집 가능한 원본 <strong>.hwpx</strong>는 버튼 또는 상단 첨부 파일에서 내려받으세요. "
+                    "(실제 한글 앱의 글꼴·여백·쪽 나눔과 다를 수 있으며, 카드 우측 상단 아이콘은 미리보기 HTML 저장입니다.)</span>"
+                    f"{dl_btn}</div>"
                     f"<main class=\"hwpx-page\">{''.join(sections_html)}</main>"
                     "</body></html>"
                 )
                 encoded = doc_html.encode("utf-8")
-                if len(encoded) > 4_500_000:
+                if len(encoded) > 9_000_000:
                     return None
                 return encoded
         except Exception:
@@ -9064,7 +9085,9 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             raise ValueError("최종 파일이 비어 있습니다.")
         filename = posixpath.basename(path)
         mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
-        stored_file = await _ConversationImages.store_file(request, user, metadata, data, mime, filename)
+        stored_file = await _ConversationImages.store_file(
+            request, user, metadata, data, mime, filename, emitter=self.emit
+        )
         preview_file = None
         if filename.lower().endswith(".hwpx"):
             try:

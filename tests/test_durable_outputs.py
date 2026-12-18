@@ -194,8 +194,8 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         tool = {'type':'machine','tool_id':'machine:selected','callable':AsyncMock(return_value={'exists':True,'path':'/out/notice.hwpx'})}
         reader = AsyncMock(return_value=hwpx_bytes)
         captured_calls = []
-        async def fake_store(request, user_info, metadata, data, mime, filename, *, attach_to_message=True):
-            captured_calls.append((filename, mime, data, attach_to_message))
+        async def fake_store(request, user_info, metadata, data, mime, filename, *, attach_to_message=True, emitter=None):
+            captured_calls.append((filename, mime, data, attach_to_message, emitter is not None))
             if mime == 'text/html':
                 return {'type':'file','id':'preview-1','url':'/api/v1/files/preview-1/content','name':filename,'content_type':mime,'size':len(data)}
             return {'type':'file','id':'orig-hwpx','url':'/api/v1/files/orig-hwpx/content','name':filename,'content_type':mime,'size':len(data)}
@@ -207,11 +207,15 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(captured_calls), 2)
         self.assertEqual(captured_calls[0][0], 'notice.hwpx')
         self.assertTrue(captured_calls[0][3])  # Original HWPX attached to message chips
+        self.assertTrue(captured_calls[0][4])  # Emitter passed so chat:message:files updates UI live
         self.assertEqual(captured_calls[1][1], 'text/html')
         self.assertFalse(captured_calls[1][3])  # HTML preview NOT duplicated in message chips
+        self.assertFalse(captured_calls[1][4])
         html_text = captured_calls[1][2].decode('utf-8')
         self.assertNotIn('<script>', html_text)
         self.assertIn('&lt;script&gt;alert(1)&lt;/script&gt;', html_text)
+        self.assertIn('download="notice.hwpx"', html_text)
+        self.assertIn('data:application/octet-stream;base64,', html_text)
         self.assertIn('text-align:center', html_text)
         self.assertIn('<strong>', html_text)
         self.assertIn('background-color:#E5E7EB', html_text)
@@ -236,14 +240,29 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_store_file_preview_links_chat_access_without_message_attachment(self):
         modules = self.modules({'id': 'preview-file'})
+        live_emitter = AsyncMock()
         with patch.dict(sys.modules, modules):
             item = await m._ConversationImages.store_file(
                 object(), {'id': 'user'}, {'chat_id': 'chat', 'message_id': 'msg'},
-                b'<html>preview</html>', 'text/html', 'doc.hwpx (미리보기).html', attach_to_message=False
+                b'<html>preview</html>', 'text/html', 'doc.hwpx (미리보기).html',
+                attach_to_message=False, emitter=live_emitter,
             )
         self.assertEqual(item['url'], '/api/v1/files/preview-file/content')
         self.chats.insert_chat_files.assert_awaited_once_with('chat', 'msg', ['preview-file'], 'user')
         self.chats.add_message_files_by_id_and_message_id.assert_not_awaited()
+        live_emitter.assert_not_awaited()
+
+        # Storing an attached file emits chat:message:files so the download chip renders live without refresh.
+        modules = self.modules({'id': 'orig-file'})
+        live_emitter.reset_mock()
+        with patch.dict(sys.modules, modules):
+            orig = await m._ConversationImages.store_file(
+                object(), {'id': 'user'}, {'chat_id': 'chat', 'message_id': 'msg'},
+                b'PK-hwpx', 'application/octet-stream', 'doc.hwpx',
+                attach_to_message=True, emitter=live_emitter,
+            )
+        self.assertEqual(orig['url'], '/api/v1/files/orig-file/content')
+        live_emitter.assert_awaited_once_with({'type': 'chat:message:files', 'data': {'files': [orig]}})
 
 
 if __name__ == '__main__':
