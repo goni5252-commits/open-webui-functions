@@ -36,3 +36,9 @@ class SimpleDocumentsTests(unittest.IsolatedAsyncioTestCase):
         body = pipe._run_streaming_loop.call_args.args[0]
         self.assertIn(m._SIMPLE_DOCUMENT_POLICY, body.instructions)
         self.assertNotIn('get_terminal_harness',[t.get('name') for t in body.tools])
+
+    async def test_ztd_chart_requests_forbid_render_visualization_bypass(self):
+        for policy in (m._TerminalBridge.DELIVERY_POLICY, m._TerminalHarness.POLICY):
+            self.assertIn('ztd-charts', policy)
+            self.assertIn('render_visualization', policy)
+            self.assertIn('deliver_terminal_files', policy)

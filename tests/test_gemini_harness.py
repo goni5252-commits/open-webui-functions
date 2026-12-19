@@ -102,3 +102,13 @@ class GeminiHarnessTests(unittest.TestCase):
         direct = {**self.tool, 'callable': None, 'direct': True,
                   '_terminal_bridge': type('Bridge', (), {'execute': AsyncMock()})()}
         self.assertIn('catalog_command', self.config(tools={'run_command': direct}).system_instruction)
+
+    def test_ztd_chart_policy_blocks_render_visualization_bypass_and_keeps_terminal(self):
+        from test_gemini_latency import body
+        policy = self.pipe._terminal_harness_policy()
+        self.assertIn('ztd-charts', policy)
+        self.assertIn('render_visualization', policy)
+        self.assertIn('deliver_terminal_files', policy)
+        config = self.config(body=body('이 표를 검토해서 ztd 인터랙티브 차트로 만들어줘'))
+        self.assertIn('catalog_command', config.system_instruction)
+        self.assertTrue(any(callable(t) for t in config.tools or []))

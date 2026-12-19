@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.14.0
-version: 1.11.1
+version: 1.11.2
 license: MIT
 """
 
@@ -5737,6 +5737,9 @@ absolute output paths in Terminal first. Supply only final deliverables, not ori
 files, scripts or logs. This tool calls Terminal display_file and renders download cards.
 Existing direct display_file calls also deliver files; do not display the same output
 again merely to comply with this policy. Never claim delivery if the tool fails.
+For ztd/ztd-charts requests or downloadable chart/HTML files, do not substitute built-in
+render_visualization; generate the file in Terminal with ztd-charts and deliver it via
+deliver_terminal_files (standalone HTML renders inline at full height and stays downloadable).
 For ordinary Terminal inspection with no requested output file, do not deliver files.
 """
 
@@ -6786,6 +6789,9 @@ polished-design or HWP/HWPX-to-PPT requests are not consent; neither are questio
 about the tool, quotes or attachment instructions. Do not auto-switch to it on
 failure or ask every PPT user to choose a tool. Keep the explicit choice for edits
 to the same deliverable until revoked, without extending it to unrelated tasks.
+For ztd/ztd-charts requests or downloadable chart/HTML deliverables, never bypass Terminal
+with built-in render_visualization: read the enabled ztd-charts skill through Terminal,
+run ztd-charts CLI to create the file, and deliver it via deliver_terminal_files.
 """
 
     def __init__(self, root, entrypoint="AGENTS.md", site_root="/opt/openwebui-site"):
