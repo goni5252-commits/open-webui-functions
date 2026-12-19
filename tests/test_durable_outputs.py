@@ -264,6 +264,39 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(orig['url'], '/api/v1/files/orig-file/content')
         live_emitter.assert_awaited_once_with({'type': 'chat:message:files', 'data': {'files': [orig]}})
 
+    async def test_display_file_image_and_terminal_read_file_do_not_duplicate_tool_images(self):
+        bridge = m._TerminalBridge(
+            AsyncMock(),
+            {'__request__': object(), '__user__': {'id': 'user'},
+             '__metadata__': {'chat_id': 'chat', 'message_id': 'msg', 'machine_id': 'selected'}},
+        )
+        # 1. Terminal read_file image inspection should never attach UI files into bridge.output.
+        read_tool = {'type': 'machine', 'tool_id': 'machine:selected', 'callable': AsyncMock(return_value={'path': '/out/chart.png'})}
+        async def fake_processor(req, name, processed, tool_type, **kwargs):
+            return processed, [{'type': 'image', 'url': 'data:image/png;base64,abc', 'content_type': 'image/png'}], []
+        with patch.object(m, '_terminal_helper', side_effect=lambda mod, name: fake_processor if name == 'process_tool_result' else None):
+            await bridge.execute({'name': 'read_file', 'call_id': 'c-read', 'arguments': '{"path":"/out/chart.png"}'}, read_tool)
+        self.assertEqual(bridge.output, [])
+
+        # 2. Stored display_file PNG is attached to message.files, so function_call_output must omit duplicate `files`.
+        display_tool = {'type': 'machine', 'tool_id': 'machine:selected', 'callable': AsyncMock(return_value={'exists': True, 'path': '/out/chart.png'})}
+        reader = AsyncMock(return_value=PNG)
+        saved_img = {'type': 'image', 'id': 'chart-id', 'url': '/api/v1/files/chart-id/content', 'name': 'chart.png', 'content_type': 'image/png'}
+        store = AsyncMock(return_value=saved_img)
+        def helper(mod, name):
+            if name == 'get_machine_file':
+                return reader
+            if name == 'process_tool_result':
+                return fake_processor
+            return None
+        with patch.object(m, '_terminal_helper', side_effect=helper), patch.object(m._ConversationImages, 'store_file', store):
+            card = json.loads(await bridge.execute({'name': 'display_file', 'call_id': 'c-img', 'arguments': '{"path":"/out/chart.png"}'}, display_tool))
+        self.assertEqual(card['source'], 'open_webui')
+        self.assertEqual(card['path'], '/api/v1/files/chart-id/content')
+        self.assertIn('c-img', bridge.displayed_calls)
+        self.assertEqual(len(bridge.output), 2)
+        self.assertNotIn('files', bridge.output[1])
+
 
 if __name__ == '__main__':
     unittest.main()

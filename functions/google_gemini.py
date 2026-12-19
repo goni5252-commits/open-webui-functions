@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.30.4
+version: 1.30.5
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -9417,8 +9417,17 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                 processed = structured if structured is not None else raw
         else:
             processed = structured if structured is not None else raw
+        if terminal_tool and name == "read_file":
+            # Terminal read_file is internal model inspection, not user-facing file delivery.
+            files = []
         if stored_file:
-            files = [stored_file]
+            is_stored_image = (
+                stored_file.get("type") == "image"
+                or str(stored_file.get("content_type") or "").startswith("image/")
+            )
+            # Stored images are already attached to message.files and rendered once by ResponseMessage.svelte;
+            # repeating them in function_call_output.files makes ToolCallDisplay.svelte render a duplicate <Image>.
+            files = [] if is_stored_image else [stored_file]
         if name == "display_file":
             logging.getLogger(__name__).info(
                 "File display diagnostics: terminal=%s raw_type=%s failed=%s structured=%s files=%d embeds=%d exists=%s error_present=%s",
