@@ -81,7 +81,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             {"type": "input_image", "image_url": "data:image/png;base64,dGVzdA==", "detail": "high"}]}]
 
     async def test_school_work_skips_classifier_and_keeps_source(self):
-        for prompt, target in (("이 자료로 학습지를 제작해줘", "gpt-6-luna"),
+        for prompt, target in (("이 자료로 학습지를 제작해줘", "gpt-6.1-terra"),
                                ("생기부를 분석해서 면접 활동지를 만들어줘", "gpt-6.2-sol")):
             source = self.image_prompt(prompt)
             body = await self.route(prompt=source, hint={"min_target": "astra", "min_effort": "max"})
@@ -89,13 +89,15 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((body.model, body.reasoning["effort"]), (target, "medium"))
             self.assertEqual(body.input, source)
 
-    async def test_bulk_material_followup_uses_luna_and_bounded_classifier_input(self):
+    async def test_bulk_material_followup_uses_terra_and_bounded_classifier_input(self):
         source = [{"role": "user", "content": [
             {"type": "input_text", "text": "가" * 10000},
             {"type": "input_file", "filename": "lesson.pdf", "file_id": "id-do-not-forward"}]},
             {"role": "user", "content": "예시를 세 개 더 넣어줘"}]
-        body = await self.route(decision(kind="bulk_material"), prompt=source)
-        self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6-luna", "medium"))
+        body = await self.route(decision("gpt-6-luna", "medium", kind="bulk_material"), prompt=source)
+        self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6.1-terra", "medium"))
+        body_low = await self.route(decision("gpt-6-luna", "low", kind="bulk_material"), prompt=source)
+        self.assertEqual((body_low.model, body_low.reasoning["effort"]), ("gpt-6.1-terra", "low"))
         wire = self.pipe.send_openai_responses_nonstreaming_request.call_args.args[0]["input"]
         self.assertNotIn("id-do-not-forward", str(wire))
         self.assertLess(len(str(wire)), 2000)
@@ -165,11 +167,17 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("token_heavy", schema["properties"]["route_kind"]["enum"])
         self.assertIn("maximum is GPT-6.2 Sol / medium", wire["instructions"])
 
-    async def test_simple_and_mechanical_work_can_use_terra(self):
-        for kind in ("simple", "trivial", "mechanical_batch"):
-            with self.subTest(kind=kind):
-                body = await self.route(decision("gpt-6.1-terra", "none", kind=kind))
-                self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6.1-terra", "none"))
+    async def test_simple_trivial_and_mechanical_routing(self):
+        body = await self.route(decision("gpt-6-luna", "medium", kind="simple"))
+        self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6.2-sol", "low"))
+        for target, effort in (("gpt-6-luna", "none"), ("gpt-6.1-terra", "none"), ("gpt-6.2-sol", "medium")):
+            with self.subTest(trivial_target=target, effort=effort):
+                body = await self.route(decision(target, effort, kind="trivial"))
+                self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6.1-terra", "low"))
+        body = await self.route(decision("gpt-6-luna", "low", kind="mechanical_batch"))
+        self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6-luna", "low"))
+        body = await self.route(decision("gpt-6.1-terra", "none", kind="mechanical_batch"))
+        self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6.1-terra", "none"))
 
     async def test_substantive_or_professional_work_gets_sol_floor(self):
         for task, kind, prompt in (("routine", "substantive", "Explain this"),
@@ -266,12 +274,16 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         body = await self.route(decision("gpt-6.1-terra", kind="token_heavy"), hint={"min_target": "terra"})
         self.assertEqual(body.model, "gpt-6.2-sol")
 
-    async def test_luna_can_handle_simple_requests(self):
-        body = await self.route(decision("gpt-6-luna", kind="simple"))
-        self.assertEqual(body.model, "gpt-6-luna")
+    async def test_luna_only_handles_mechanical_batch_while_simple_escalates(self):
+        body = await self.route(decision("gpt-6-luna", "low", kind="mechanical_batch"))
+        self.assertEqual((body.model, body.reasoning["effort"]), ("gpt-6-luna", "low"))
         self.assertFalse(body.model_router_result["fallback"])
         wire = self.pipe.send_openai_responses_nonstreaming_request.call_args.args[0]
         self.assertEqual(wire["model"], "gpt-6-luna")
+        simple_body = await self.route(decision("gpt-6-luna", "low", kind="simple"))
+        self.assertEqual((simple_body.model, simple_body.reasoning["effort"]), ("gpt-6.2-sol", "low"))
+        trivial_body = await self.route(decision("gpt-6-luna", "none", kind="trivial"))
+        self.assertEqual((trivial_body.model, trivial_body.reasoning["effort"]), ("gpt-6.1-terra", "low"))
 
     async def test_legacy_auto_is_still_56_only(self):
         for model in ("gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"):
@@ -289,7 +301,7 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((body.model, body.reasoning["effort"]), (model, "high"))
 
     async def test_legacy_auto_alias_matches_renamed_model(self):
-        for prompt, target in (("학습지 제작", "gpt-6-luna"), ("생기부 분석", "gpt-6.2-sol")):
+        for prompt, target in (("학습지 제작", "gpt-6.1-terra"), ("생기부 분석", "gpt-6.2-sol")):
             for alias in ("gpt-6-auto", "gpt-6.2-auto", "custom.gpt-6-auto", "custom.gpt-6.2-auto"):
                 with self.subTest(prompt=prompt, alias=alias):
                     body = await self.route(alias=alias, prompt=prompt)
@@ -549,7 +561,7 @@ class PipeIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_school_routes_reach_generation_without_classifier(self):
         for stream in (True, False):
-            for prompt, target in (("학습지 제작", "gpt-6-luna"), ("생기부 분석", "gpt-6.2-sol")):
+            for prompt, target in (("학습지 제작", "gpt-6.1-terra"), ("생기부 분석", "gpt-6.2-sol")):
                 pipe, _, body = await self.run_pipe("gpt-6.2-auto", stream, effort="high", prompt=prompt)
                 pipe.send_openai_responses_nonstreaming_request.assert_not_awaited()
                 self.assertEqual((body.model, body.reasoning["effort"]), (target, "medium"))
