@@ -338,10 +338,29 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(bridge.output), 2)
         self.assertEqual(len(bridge.output[1]['embeds']), 1)
 
-        # Oversized or non-HTML payloads fall back to standard type="file" without embeds.
+        # Large interactive dashboards (e.g. 2.2 MB ztd-charts HTML) still embed via FullHeightIframe,
+        # but intermediate streaming chunks defer large embeds until done=True / final_response().
+        large_html = b'<!doctype html><html><body><div id="dash">' + b'x' * 2_200_000 + b'</div></body></html>'
+        reader.return_value = large_html
+        bridge.emitter.reset_mock()
+        with patch.object(m, '_terminal_helper', side_effect=lambda mod, name: reader if name == 'get_machine_file' else None), patch.object(m._ConversationImages, 'store_file', store):
+            large_card = json.loads(await bridge.execute({'name': 'display_file', 'call_id': 'c-html-large', 'arguments': '{"path":"/out/chart.html"}'}, tool))
+        self.assertEqual(large_card['type'], 'embed')
+        self.assertEqual(len(bridge.output[1]['embeds']), 1)
+        # Intermediate emit from execute() (done=False) omits >200 KB embed from streaming payload.
+        mid_event = bridge.emitter.call_args.args[0]
+        self.assertNotIn('embeds', mid_event['data']['output'][1])
+        # Completion emit (done=True) and final_response() include the full embed once.
+        await bridge.emit({'type': 'chat:completion', 'data': {'content': '완료', 'done': True}})
+        done_event = bridge.emitter.call_args.args[0]
+        self.assertEqual(len(done_event['data']['output'][1]['embeds']), 1)
+        final_resp = bridge.final_response('완료', {'stream': True})
+        self.assertEqual(len(final_resp['response']['output'][1]['embeds']), 1)
+
+        # Oversized (> 6 MB) or non-HTML payloads fall back to standard type="file" without embeds.
         self.assertIsNone(m._TerminalBridge._prepare_html_embed(b'\xff\xfe\x00not-utf8'))
         self.assertIsNone(m._TerminalBridge._prepare_html_embed(b'plain text without markup'))
-        self.assertIsNone(m._TerminalBridge._prepare_html_embed(b'<div>' + b'a' * 2_000_005 + b'</div>'))
+        self.assertIsNone(m._TerminalBridge._prepare_html_embed(b'<div>' + b'a' * 6_000_005 + b'</div>'))
         reader.return_value = b'plain text without markup'
         with patch.object(m, '_terminal_helper', side_effect=lambda mod, name: reader if name == 'get_machine_file' else None), patch.object(m._ConversationImages, 'store_file', store):
             fallback = json.loads(await bridge.execute({'name': 'display_file', 'call_id': 'c-html-3', 'arguments': '{"path":"/out/chart.html"}'}, tool))

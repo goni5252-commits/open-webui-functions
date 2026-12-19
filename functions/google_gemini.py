@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.32.2
+version: 1.32.3
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -8113,7 +8113,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
     @staticmethod
     def _prepare_html_embed(data: bytes) -> str | None:
         """Prepare a standalone HTML deliverable for OpenWebUI FullHeightIframe auto-resizing."""
-        if not data or len(data) > 2_000_000:
+        if not data or len(data) > 6_000_000:
             return None
         try:
             doc = data.decode("utf-8-sig")
@@ -8145,12 +8145,13 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             "if(r.height>0&&r.bottom+mb>maxB)maxB=r.bottom+mb;"
             "}"
             "var h=maxB>0?Math.ceil(maxB+pb+12):Math.ceil(b.scrollHeight||0);"
-            "if(h<120)h=120;if(h>2400)h=2400;"
+            "if(h<120)h=120;if(h>4000)h=4000;"
             "if(Math.abs(h-last)>=2){last=h;try{window.parent.postMessage({type:'iframe:height',height:h},'*');}catch(e){}}"
             "}"
             "function sched(){if(raf)return;raf=requestAnimationFrame(function(){raf=0;measure();});}"
             "window.addEventListener('load',function(){measure();setTimeout(measure,120);setTimeout(measure,450);});"
             "window.addEventListener('resize',sched);"
+            "document.addEventListener('click',function(){setTimeout(sched,60);},true);"
             "if(typeof ResizeObserver!=='undefined'){try{new ResizeObserver(sched).observe(document.body||document.documentElement);}catch(e){}}"
             "if(document.fonts&&document.fonts.ready){document.fonts.ready.then(sched).catch(function(){});}"
             "if(document.readyState!=='loading')sched();else document.addEventListener('DOMContentLoaded',sched);"
@@ -8284,8 +8285,18 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                                if errors else
                                "Cards are rendered by the application. Do not call display_file again for the same delivery.")}, ensure_ascii=False)
 
-    def snapshot(self):
-        return [*self.output, {
+    def snapshot(self, *, include_large_embeds: bool = True):
+        items = self.output
+        if not include_large_embeds:
+            trimmed = []
+            for item in items:
+                embs = item.get("embeds")
+                if embs and sum(len(e) for e in embs if isinstance(e, str)) > 200_000:
+                    trimmed.append({k: v for k, v in item.items() if k != "embeds"})
+                else:
+                    trimmed.append(item)
+            items = trimmed
+        return [*items, {
             "type": "message", "id": "terminal-bridge-text", "role": "assistant",
             "status": "completed",
             "content": [{"type": "output_text", "text": self.text}],
@@ -8324,7 +8335,8 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             if self.output:
                 # output replaces message.content in OWUI; always include the text.
                 # Empty final completion content must not erase the streamed answer.
-                output = self.snapshot()
+                # Defer large HTML embeds (>200 KB) until completion so streaming chunks do not flood WebSockets.
+                output = self.snapshot(include_large_embeds=bool(data.get("done")))
                 event = {**event, "type": "chat:completion",
                          "data": {**data, "output": output}}
         if self.emitter:
