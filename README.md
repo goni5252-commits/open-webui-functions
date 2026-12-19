@@ -5,7 +5,7 @@ OpenWebUI에서 대화, 이미지 생성, 한글 OCR과 문서 내보내기를 �
 | 함수 | 버전 | 간단한 설명 | 다운로드 |
 |---|---|---|---|
 | OpenAI Responses | 1.11.0 | GPT-6 자동 모델 선택, 이미지 생성·편집, 원본 PDF/OCR, Terminal 문서 제작 | [JSON](function-openai_responses.json) |
-| Google Gemini | 1.31.0 | Gemini 4·3.8 자동 추론·스트리밍 도구 호출·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
+| Google Gemini | 1.32.0 | Gemini Helium·4·3.8 자동 추론·스트리밍 도구 호출·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
 | Gemini RAG Bypass | 1.0.1 | 백엔드 RAG 검색을 우회하고 첨부 원본을 Gemini에 전달하는 필터 | [JSON](function-google_gemini_rag_bypass.json) |
 | EXAONE Auto | 1.0.0 | K-EXAONE 2.5 텍스트 대화의 low/high/max 자동 추론 선택 | [JSON](function-exaone_auto.json) |
 | 한글 문서 내보내기 | 3.4.0 | 답변의 표·수식·이미지 등을 HWPX로 저장 | [JSON](function-한글문서_내보내기.json) |
@@ -23,25 +23,25 @@ OpenAI 자동 모델은 바이트 확인·기존 글 분량 조정에 Luna/low�
 
 각 함수 헤더의 OpenWebUI 최소 버전과 의존성을 확인하세요. 헤더의 `requirements` 자동 설치를 꺼두었다면 서버에 직접 설치해야 합니다. Gemini는 `google-genai==3.3.0`을 사용하며, 이미 다른 SDK가 로드되어 있었다면 설치 후 서버를 재시작하세요. GitHub 업데이트만으로 서버 함수가 바뀌지는 않습니다.
 
-## Gemini Hydrogen · Neon
+## Gemini Helium · Hydrogen · Neon
 
 - OpenWebUI 0.13.4 내장 시각화(`render_visualization`)의 완료된 호출·결과를 화면에 보존합니다. 모델에서 시각화 도구를 활성화하세요. HTML 임베드와 Terminal 파일 표시도 지원합니다.
-- 일반 대화: `gemini-4-hydrogen`, `gemini-4-neon`. `AUTO_THINKING=true`이면 요청에 따라 low/medium/high를 로컬 판단하며 xhigh는 high로 제한합니다. 대화별 추론 설정이 우선합니다.
+- 일반 대화: `gemini-helium`, `gemini-4-hydrogen`, `gemini-4-neon`. `AUTO_THINKING=true`이면 요청에 따라 low/medium/high를 로컬 판단하며 xhigh는 high로 제한합니다(Helium은 수동 `minimal`도 지원). 대화별 추론 설정이 우선합니다.
 - 이미지 생성·편집: `ENABLE_CONVERSATION_IMAGES=true`, `CONVERSATION_IMAGE_SMART_SELECTION=true`. 요청에 맞춰 `AUTO_IMAGE_MODEL`(기본 `gemini-3.1-flash-image`)을 호출합니다. 일반 대화에서는 불필요한 이미지 도구를 제외하고 스트리밍을 유지합니다.
 - HWPX 제작: 일반 Gemini 모델에 Open Terminal을 연결하고 native 도구 호출을 사용하세요. Terminal에 설치된 kordoc으로 문서를 생성하고 확인한 뒤 파일 카드로 반환하도록 안내합니다.
 - 도구 진단: `TOOL_PROGRESS_STATUS=True`는 실제 도구별 시작·종료·실패, 작업 단계와 소요 시간을 표시합니다. `TOOL_DIAGNOSTICS=True`는 `google_ai.pipe.tools` 서버 로그에 같은 진단 ID, 제공된 도구 목록, 호출 결과 상태를 기록합니다. 명령·인자·결과 원문은 이 진단 로그에 포함하지 않습니다. 단계명은 실제 호출 명령에서 분류한 요약이며 모델의 내부 추론이 아닙니다. `NATIVE_TOOL_MAX_ROUNDS=40`은 SDK 자동 도구 호출의 원격 호출 한도(1–100)이며 증가 시 시간·비용이 늘 수 있습니다. 미실행 도구가 남으면 화면에 미완료 상태를 표시하고 실행한 것으로 주장하지 않습니다. 서버의 로그 핸들러/수집 설정이 INFO를 버리면 운영 설정도 확인해야 합니다.
 - 공통 하네스: `DOCUMENT_WORKFLOW_MODE=harness`, `ENABLE_TERMINAL_HARNESS=True`, `TERMINAL_HARNESS_ROOT=<실제 설치 경로>`, `TERMINAL_HARNESS_ENTRYPOINT=AGENTS.md`를 설정합니다. 이번 Windows 영구 볼륨 설치 경로는 `/home/harness-ppt-kordoc/openwebui-harness`입니다. 학교 site를 사용하면 `TERMINAL_HARNESS_SITE_ROOT`도 지정합니다. 실제 Terminal 도구가 모델에 제공되는 호출에서 MD/catalog 읽기 명령을 자동 안내하며, 일반 대화는 읽기를 요구하지 않습니다. 기본 `simple`은 기존 동작을 유지합니다. OCR·이미지 생성·백그라운드 작업·검색 전용 호출에는 연결하지 않습니다. Gemini는 별도 locator 도구 대신 기존 Terminal에 읽기 명령을 직접 안내합니다.
-- 한글 OCR: **Gemini 4 Hydrogen / Neon 한글 OCR (High-Res)**: `gemini-4-hydrogen-ocr`, `gemini-4-neon-ocr`. 기본 고해상도·low 추론으로 원문을 전사하며 검색·이미지 생성 도구를 제외합니다. 기존 Flash OCR과 `OCR_*` 설정을 공유합니다.
+- 한글 OCR: **Gemini Helium / 4 Hydrogen / 4 Neon 한글 OCR (High-Res)**: `gemini-helium-ocr`, `gemini-4-hydrogen-ocr`, `gemini-4-neon-ocr`. 기본 고해상도·low 추론으로 원문을 전사하며 검색·이미지 생성 도구를 제외합니다. 기존 Flash OCR과 `OCR_*` 설정을 공유합니다.
 - RAG 우회: **Gemini RAG Bypass 필터를 활성화하고 사용할 Gemini 모델에 적용**하세요. 기본 접두사는 `google_gemini`이며 함수 ID를 바꾸었다면 필터의 `MODEL_ID_PREFIXES`도 맞추세요. OCR은 원본 PDF 전달에 실패하면 일부 추출 텍스트로 대체하지 않습니다.
 - Vertex AI 429/일시적 서버 오류는 일반 대화·OCR에서 `RETRY_COUNT`(기본 2)만큼 재시도합니다. 429는 약 4초·8초에 무작위 지연을 더해 대기합니다. 스트림의 첫 데이터 수신 전 오류도 처리하며, 수신 이후·네이티브 도구 작업·이미지 생성 요청은 전체 재실행하지 않습니다. Google 측 용량이나 할당량 문제 자체를 해결하지는 않습니다.
-- 기존에 저장된 `MODEL_ADDITIONAL` 설정에도 Hydrogen과 Neon을 자동 등록합니다. 모델 표시가 API 접근 권한을 보장하지는 않으며 실제 사용에는 해당 모델을 호출할 수 있는 Gemini API 키가 필요합니다.
+- 기존에 저장된 `MODEL_ADDITIONAL` 설정에도 Helium, Hydrogen, Neon을 자동 등록합니다. 모델 표시가 API 접근 권한을 보장하지는 않으며 실제 사용에는 해당 모델을 호출할 수 있는 Gemini API 키가 필요합니다.
 - 모델 목록을 제한했다면 `MODEL_WHITELIST`에 사용할 모델 ID를 추가하세요. OCR 표시에는 `ENABLE_OCR_VIRTUAL_MODEL=true`가 필요합니다.
 
 자동 판단에는 별도 분류 API 호출이 없습니다. 실제 추론·이미지 생성·검색에는 시간과 비용이 들며, OCR 정확도와 응답 속도를 보장하지 않습니다.
 
 ## 파일 전달 · OpenAI · EXAONE
 
-- OpenAI 1.11.0 / Gemini 1.31.0은 **OpenWebUI 0.14.0 이상**을 요구합니다. 구버전 모델 호환 코드(GPT-5~5.6 계열·5.6 라우터, Gemini 2.5/`thinking_budget`·3.0~3.7 레거시 분기·Veo 동영상 생성)를 정리했습니다. 인증된 서버 작업실의 `display_file` 결과를 실제로 읽고(최대 50 MiB), 사용자 소유의 OpenWebUI 파일로 저장한 뒤 현재 메시지·대화에 연결하고 `chat:message:files`로 첨부 칩을 실시간 표시합니다. 이미지(`png`/`jpg`/`webp` 등)는 `message.files`에만 1회 표시하고 `display_file`/`read_file` 도구 출력의 중복 이미지는 제외합니다. `.hwpx` 파일은 원본을 상단 첨부 칩과 미리보기 상단 원본 다운로드 버튼(3 MB 이하)으로 바로 내려받을 수 있게 하면서 본문·표·이미지를 정리한 HTML 미리보기를 카드에 자동 렌더링합니다(실제 한글 앱의 글꼴·여백·쪽 나눔과는 다를 수 있음). 공유 대화의 읽기 권한을 가진 로그인 사용자는 작업실 세션 대신 저장 파일 URL로 다운로드합니다. 비공개 파일을 공개하거나 다른 사용자의 작업실 권한을 우회하지 않습니다. 개인 Direct 연결은 기존 표시 방식을 유지합니다. 파일 읽기·저장·대화 연결 실패는 전달 실패로 표시하며 문서를 재생성하지 않도록 안내합니다.
+- OpenAI 1.11.0 / Gemini 1.32.0은 **OpenWebUI 0.14.0 이상**을 요구합니다. 구버전 모델 호환 코드(GPT-5~5.6 계열·5.6 라우터, Gemini 2.5/`thinking_budget`·3.0~3.7 레거시 분기·Veo 동영상 생성)를 정리했습니다. 인증된 서버 작업실의 `display_file` 결과를 실제로 읽고(최대 50 MiB), 사용자 소유의 OpenWebUI 파일로 저장한 뒤 현재 메시지·대화에 연결하고 `chat:message:files`로 첨부 칩을 실시간 표시합니다. 이미지(`png`/`jpg`/`webp` 등)는 `message.files`에만 1회 표시하고 `display_file`/`read_file` 도구 출력의 중복 이미지는 제외합니다. `.hwpx` 파일은 원본을 상단 첨부 칩과 미리보기 상단 원본 다운로드 버튼(3 MB 이하)으로 바로 내려받을 수 있게 하면서 본문·표·이미지를 정리한 HTML 미리보기를 카드에 자동 렌더링합니다(실제 한글 앱의 글꼴·여백·쪽 나눔과는 다를 수 있음). 공유 대화의 읽기 권한을 가진 로그인 사용자는 작업실 세션 대신 저장 파일 URL로 다운로드합니다. 비공개 파일을 공개하거나 다른 사용자의 작업실 권한을 우회하지 않습니다. 개인 Direct 연결은 기존 표시 방식을 유지합니다. 파일 읽기·저장·대화 연결 실패는 전달 실패로 표시하며 문서를 재생성하지 않도록 안내합니다.
 - 이전에 생성된 작업실 카드가 자동 복구되지는 않습니다. 원래 작업실에 파일이 남아 있다면 소유자가 그 대화에서 **기존 파일을 다시 전달**하도록 요청하세요. 공유가 스냅샷 방식이면 공유 내용을 갱신해야 새 첨부가 반영됩니다. 삭제된 작업실 파일을 복원하지는 못합니다.
 - 일반 대화 이미지 도구는 저장된 현재 분기의 조상 메시지에서 이미지 파일 ID를 복구하고, 편집 직전에 파일 읽기 권한을 다시 검사합니다. 분기 식별자가 없으면 다른 분기를 추측해 읽지 않습니다. 업로드 응답의 객체/딕셔너리를 모두 지원하며 생성 이미지는 메시지 첨부로 보존합니다. 저장 실패 시 화면에 보존된 이미지를 안내하고 자동 재생성하지 않습니다. OpenAI 이미지 전용 모델도 저장 이미지의 인증 읽기와 결과 저장을 사용합니다.
 - 이미지 안전 필터 거절·원본 읽기 실패·시간 초과를 구분하고 API 요청 ID를 보존합니다. 안전 거절이나 시간 초과 후에는 같은 요청 안에서 프롬프트를 바꿔도 재호출하지 않습니다. 기존 그림의 PDF 배치는 문서 도구를 사용하도록 안내합니다. 실제 서버 다운로드·공유 계정·유료 API 동작은 별도 확인이 필요합니다.

@@ -234,3 +234,24 @@ class NeonTests(HydrogenTests):
 class NeonPipelineTests(HydrogenPipelineTests):
     """Exercise Neon streaming, images, and original-PDF OCR end to end."""
     model_id = "gemini-4-neon"
+
+
+class HeliumTests(HydrogenTests):
+    """Run discovery, thinking (including native minimal), alias, and OCR contracts for Gemini Helium."""
+    model_id = "gemini-helium"
+
+    def test_minimal_normalized_and_manual_override(self):
+        self.assertEqual(self.config({'reasoning_effort': 'minimal'}).thinking_config.thinking_level.value.lower(), 'minimal')
+        self.pipe.valves.THINKING_LEVEL = 'xhigh'
+        self.assertEqual(self.config().thinking_config.thinking_level.value.lower(), 'high')
+        self.assertEqual(self.config({'reasoning_effort': 'medium'}).thinking_config.thinking_level.value.lower(), 'medium')
+
+    def test_helium_alias_and_ocr_alias(self):
+        self.assertEqual(self.pipe._prepare_model_id('gemini-4-helium'), 'gemini-helium')
+        self.assertEqual(self.pipe._prepare_model_id('google_gemini.gemini-4-helium-ocr'), 'gemini-helium')
+        self.assertTrue(self.pipe._is_ocr_virtual_model('gemini-4-helium-ocr'))
+
+
+class HeliumPipelineTests(HydrogenPipelineTests):
+    """Exercise Helium streaming, images, and original-PDF OCR end to end."""
+    model_id = "gemini-helium"

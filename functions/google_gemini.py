@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.31.0
+version: 1.32.0
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -333,7 +333,7 @@ class Pipe:
         AUTO_THINKING: bool = Field(
             default=os.getenv("GOOGLE_AUTO_THINKING", "true").lower() == "true",
             description=(
-                "Automatically choose Gemini 3 Flash / Gemini 4 Hydrogen/Neon thinking_level from the current request "
+                "Automatically choose Gemini 3.8 Flash / Gemini Helium / Gemini 4 Hydrogen/Neon thinking_level from the current request "
                 "using local heuristics only (no extra router API call). Explicit "
                 "per-chat reasoning_effort always wins."
             ),
@@ -636,9 +636,9 @@ class Pipe:
         THINKING_LEVEL: str = Field(
             default=os.getenv("GOOGLE_THINKING_LEVEL", ""),
             description=(
-                "Manual fallback thinking level. Gemini 4 Hydrogen/Neon and Gemini 3.8+ Flash "
-                "use low/medium/high (xhigh is capped at high). Nano Banana 2 (gemini-3.1-flash-image) "
-                "uses minimal/high. Empty string uses the model default when Auto Thinking does not apply."
+                "Manual fallback thinking level. Gemini Helium supports minimal/low/medium/high; "
+                "Gemini 4 Hydrogen/Neon and Gemini 3.8+ Flash use low/medium/high (xhigh is capped at high). "
+                "Nano Banana 2 (gemini-3.1-flash-image) uses minimal/high. Empty string uses the model default when Auto Thinking does not apply."
             ),
         )
         USE_VERTEX_AI: bool = Field(
@@ -754,11 +754,11 @@ class Pipe:
         MODEL_ADDITIONAL: str = Field(
             default=os.getenv(
                 "GOOGLE_MODEL_ADDITIONAL",
-                "gemini-4-hydrogen,gemini-4-neon,gemini-3.8-flash,gemini-3.1-flash-image",
+                "gemini-helium,gemini-4-hydrogen,gemini-4-neon,gemini-3.8-flash,gemini-3.1-flash-image",
             ),
             description=(
                 "A comma-separated list of model IDs to manually add to the list of "
-                "available models. Defaults include Gemini 4 Hydrogen/Neon, Gemini 3.8 Flash and "
+                "available models. Defaults include Gemini Helium, Gemini 4 Hydrogen/Neon, Gemini 3.8 Flash and "
                 "Nano Banana 2 (gemini-3.1-flash-image)."
             ),
         )
@@ -1484,8 +1484,9 @@ class Pipe:
                 model_map = {model["id"]: model for model in available_models}
 
                 # Saved Valves keep old MODEL_ADDITIONAL defaults after upgrades.
-                # Register both models before the user's whitelist is applied.
+                # Register Gemini Helium / Hydrogen / Neon before the user's whitelist is applied.
                 for model_id, model_name in (
+                    ("gemini-helium", "Gemini Helium"),
                     ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
                     ("gemini-4-neon", "Gemini 4 Neon"),
                 ):
@@ -1505,6 +1506,7 @@ class Pipe:
                 # Google API directly; _prepare_model_id() maps them to the real model.
                 if self.valves.ENABLE_OCR_VIRTUAL_MODEL:
                     for model_id, model_name in (
+                        ("gemini-helium", "Gemini Helium"),
                         ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
                         ("gemini-4-neon", "Gemini 4 Neon"),
                     ):
@@ -1595,9 +1597,14 @@ class Pipe:
         minor = int(match.group(2) or 0)
         return major, minor
 
+    _GEMINI_ELEMENT_MODELS = frozenset({"gemini-helium", "gemini-4-hydrogen", "gemini-4-neon"})
+
     def _uses_modern_sampling_config(self, model_id: str) -> bool:
-        """Return True for modern Gemini releases (3.8+ / 4.x) that omit temperature/top_p/top_k."""
-        version = self._gemini_version_tuple(model_id.lower())
+        """Return True for modern Gemini releases (3.8+ / 4.x / Helium) that omit temperature/top_p/top_k."""
+        model_lower = model_id.lower()
+        if model_lower in self._GEMINI_ELEMENT_MODELS:
+            return True
+        version = self._gemini_version_tuple(model_lower)
         return bool(version and version >= (3, 6))
 
     def _is_gemini_3_image_model(self, model_id: str) -> bool:
@@ -1615,13 +1622,19 @@ class Pipe:
         return self._check_thinking_level_support(model_id)
 
     def _check_thinking_level_support(self, model_id: str) -> bool:
-        """Return True for Gemini 3.x and Gemini 4 models that use thinking_level."""
-        version = self._gemini_version_tuple(model_id.lower())
+        """Return True for Gemini 3.x, Gemini 4, and Gemini Helium models that use thinking_level."""
+        model_lower = model_id.lower()
+        if model_lower in self._GEMINI_ELEMENT_MODELS:
+            return True
+        version = self._gemini_version_tuple(model_lower)
         return bool(version and version[0] >= 3)
 
     def _get_supported_thinking_levels(self, model_id: str) -> List[str]:
-        """Return supported thinking levels for Gemini 4 Hydrogen/Neon, 3.8+ Flash, and Nano Banana 2."""
+        """Return supported thinking levels for Gemini Helium, Gemini 4 Hydrogen/Neon, 3.8+ Flash, and Nano Banana 2."""
         model_lower = model_id.lower()
+
+        if model_lower == "gemini-helium":
+            return ["minimal", "low", "medium", "high", "xhigh"]
 
         if model_lower in {"gemini-4-hydrogen", "gemini-4-neon"}:
             return ["low", "medium", "high", "xhigh"]
@@ -1696,9 +1709,9 @@ class Pipe:
             )
             return None
 
-        # Hydrogen/Neon deliberately limit reasoning cost/latency to high, even
+        # Helium/Hydrogen/Neon deliberately limit reasoning cost/latency to high, even
         # when an older saved chat or Valve still requests xhigh.
-        if model_id.lower() in {"gemini-4-hydrogen", "gemini-4-neon"} and normalized == "xhigh":
+        if model_id.lower() in self._GEMINI_ELEMENT_MODELS and normalized == "xhigh":
             normalized = "high"
 
         supported_levels = self._get_supported_thinking_levels(model_id)
@@ -1854,6 +1867,8 @@ class Pipe:
         return requested in {
             virtual_id,
             "gemini-3.8-flash-ocr",
+            "gemini-helium-ocr",
+            "gemini-4-helium-ocr",
             "gemini-4-hydrogen-ocr",
             "gemini-4-neon-ocr",
         } and bool(requested)
@@ -1897,9 +1912,13 @@ class Pipe:
 
         if model_id in {"gemini-nano-banana-2", "nano-banana-2"}:
             return "gemini-3.1-flash-image"
+        if model_id == "gemini-4-helium":
+            return "gemini-helium"
 
         if is_ocr_alias:
-            # Dedicated Gemini 4 aliases must not inherit a persisted Flash base.
+            # Dedicated Gemini 4 / Helium aliases must not inherit a persisted Flash base.
+            if model_id in {"gemini-helium-ocr", "gemini-4-helium-ocr"}:
+                return "gemini-helium"
             if model_id in {"gemini-4-hydrogen-ocr", "gemini-4-neon-ocr"}:
                 return model_id.removesuffix("-ocr")
             base_model_id = self.strip_prefix(
@@ -3771,13 +3790,13 @@ class Pipe:
         return False
 
     def _is_auto_thinking_candidate_model(self, model_id: str) -> bool:
-        """Auto-route thinking for Gemini 3.8+ Flash and Gemini 4 Hydrogen/Neon."""
+        """Auto-route thinking for Gemini 3.8+ Flash, Gemini Helium, and Gemini 4 Hydrogen/Neon."""
         model_lower = str(model_id or "").lower()
         if not self._check_thinking_level_support(model_lower):
             return False
         if self._check_image_generation_support(model_lower):
             return False
-        return model_lower in {"gemini-4-hydrogen", "gemini-4-neon"} or (
+        return model_lower in self._GEMINI_ELEMENT_MODELS or (
             "flash" in model_lower and "image" not in model_lower
         )
 
@@ -3963,7 +3982,7 @@ class Pipe:
         score, reasons = self._auto_thinking_text_score(text)
         # Consult one bounded prior user request only for explicit follow-ups.
         # Ordinary thanks/new questions must not inherit old expensive reasoning.
-        if model_id.lower() in {"gemini-4-hydrogen", "gemini-4-neon"} and len(text) <= 200 and re.search(
+        if model_id.lower() in self._GEMINI_ELEMENT_MODELS and len(text) <= 200 and re.search(
             r"^(?:그 부분|그 이유|왜 그런|이어서|계속해|더 자세히|좀 더 자세히|"
             r"continue\b|explain (?:that|why)\b|more detail\b)", text.strip(), re.I
         ):
