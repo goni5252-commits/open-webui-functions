@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.32.0
+version: 1.32.1
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -8104,10 +8104,68 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         except Exception:
             return None
 
+    @staticmethod
+    def _prepare_html_embed(data: bytes) -> str | None:
+        """Prepare a standalone HTML deliverable for OpenWebUI FullHeightIframe auto-resizing."""
+        if not data or len(data) > 2_000_000:
+            return None
+        try:
+            doc = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return None
+        stripped = doc.strip()
+        if not stripped or not re.search(r"<(?:!doctype\s+html|html|body|svg|div|canvas)\b", stripped, re.I):
+            return None
+        style_tag = (
+            "<style data-owui-autoheight>"
+            "html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-y:hidden!important}"
+            "</style>"
+        )
+        script_tag = (
+            "<script data-owui-autoheight>"
+            "(function(){"
+            "var last=0,raf=0;"
+            "function measure(){"
+            "var b=document.body;if(!b)return;"
+            "var cs=getComputedStyle(b),pb=parseFloat(cs.paddingBottom)||0;"
+            "var maxB=0,els=b.children;"
+            "for(var i=0;i<els.length;i++){"
+            "var el=els[i],tg=el.tagName;"
+            "if(tg==='SCRIPT'||tg==='STYLE'||tg==='LINK'||tg==='META')continue;"
+            "var ecs=getComputedStyle(el);"
+            "if(ecs.position==='fixed'||ecs.position==='absolute')continue;"
+            "var r=el.getBoundingClientRect();"
+            "var mb=parseFloat(ecs.marginBottom)||0;"
+            "if(r.height>0&&r.bottom+mb>maxB)maxB=r.bottom+mb;"
+            "}"
+            "var h=maxB>0?Math.ceil(maxB+pb+12):Math.ceil(b.scrollHeight||0);"
+            "if(h<120)h=120;if(h>2400)h=2400;"
+            "if(Math.abs(h-last)>=2){last=h;try{window.parent.postMessage({type:'iframe:height',height:h},'*');}catch(e){}}"
+            "}"
+            "function sched(){if(raf)return;raf=requestAnimationFrame(function(){raf=0;measure();});}"
+            "window.addEventListener('load',function(){measure();setTimeout(measure,120);setTimeout(measure,450);});"
+            "window.addEventListener('resize',sched);"
+            "if(typeof ResizeObserver!=='undefined'){try{new ResizeObserver(sched).observe(document.body||document.documentElement);}catch(e){}}"
+            "if(document.fonts&&document.fonts.ready){document.fonts.ready.then(sched).catch(function(){});}"
+            "if(document.readyState!=='loading')sched();else document.addEventListener('DOMContentLoaded',sched);"
+            "})();"
+            "</script>"
+        )
+        out = doc
+        if re.search(r"</head>", out, re.I):
+            out = re.sub(r"</head>", lambda _: style_tag + "</head>", out, count=1, flags=re.I)
+        else:
+            out = style_tag + out
+        if re.search(r"</body>", out, re.I):
+            out = re.sub(r"</body>", lambda _: script_tag + "</body>", out, count=1, flags=re.I)
+        else:
+            out = out + script_tag
+        return out
+
     async def _store_terminal_output(self, raw, tool, metadata):
         request, user = self.context.get("__request__"), self.context.get("__user__")
         if not request or not user or tool.get("direct"):
-            return None, None  # Legacy/direct clients retain their existing renderer.
+            return None, None, None  # Legacy/direct clients retain their existing renderer.
         reader = _terminal_helper("open_webui.utils.machines", "get_machine_file")
         if reader is None:
             raise RuntimeError("저장형 다운로드에는 OpenWebUI의 인증된 machine 파일 읽기 기능이 필요합니다.")
@@ -8132,7 +8190,9 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             request, user, metadata, data, mime, filename, emitter=self.emit
         )
         preview_file = None
-        if filename.lower().endswith(".hwpx"):
+        embed_html = None
+        low_name = filename.lower()
+        if low_name.endswith(".hwpx"):
             try:
                 html_bytes = await asyncio.to_thread(self._render_hwpx_preview_html, data, filename)
                 if html_bytes:
@@ -8142,7 +8202,9 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                     )
             except Exception as exc:
                 logging.getLogger(__name__).warning("HWPX preview generation skipped (%s)", type(exc).__name__)
-        return stored_file, preview_file
+        elif low_name.endswith((".html", ".htm")):
+            embed_html = self._prepare_html_embed(data)
+        return stored_file, preview_file, embed_html
 
     def needs_delivery(self):
         return self.terminal_work and not self.file_cards and not self.delivery_attempted
@@ -8424,13 +8486,15 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                         **({"page": args["page"]} if args.get("page") else {}),
                     }
         stored_file = None
+        embed_html = None
         if structured is not None and terminal_tool and name == "display_file" and not failed:
             try:
-                stored_file, preview_file = await self._store_terminal_output(structured, tool, metadata)
+                stored_file, preview_file, embed_html = await self._store_terminal_output(structured, tool, metadata)
                 if stored_file:
                     workspace_path = raw.get("full_path") or raw.get("path") or args.get("path")
                     card_file = preview_file or stored_file
-                    structured = {"type": "file", "source": "open_webui", **card_file,
+                    structured = {"source": "open_webui", **card_file,
+                                  "type": "embed" if embed_html else "file",
                                   "exists": True, "download_verified": True,
                                   "path": card_file["url"],
                                   **({"workspace_path": workspace_path} if workspace_path else {}),
@@ -8471,6 +8535,8 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             # Stored images are already attached to message.files and rendered once by ResponseMessage.svelte;
             # repeating them in function_call_output.files makes ToolCallDisplay.svelte render a duplicate <Image>.
             files = [] if is_stored_image else [stored_file]
+        if embed_html:
+            embeds = [embed_html]
         if name == "display_file":
             logging.getLogger(__name__).info(
                 "File display diagnostics: terminal=%s raw_type=%s failed=%s structured=%s files=%d embeds=%d exists=%s error_present=%s",

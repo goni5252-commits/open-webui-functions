@@ -297,6 +297,57 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(bridge.output), 2)
         self.assertNotIn('files', bridge.output[1])
 
+    async def test_display_file_html_renders_full_height_embed_and_keeps_original_download(self):
+        html_bytes = (
+            '<!doctype html><html><head><meta charset="utf-8"><title>Chart</title></head>'
+            '<body style="min-height:100vh"><div id="chart">ZTD</div></body></html>'
+        ).encode('utf-8')
+        bridge = m._TerminalBridge(
+            AsyncMock(),
+            {'__request__': object(), '__user__': {'id': 'user'},
+             '__metadata__': {'chat_id': 'chat', 'message_id': 'msg', 'machine_id': 'selected'}},
+        )
+        tool = {'type': 'machine', 'tool_id': 'machine:selected', 'callable': AsyncMock(return_value={'exists': True, 'path': '/out/chart.html'})}
+        reader = AsyncMock(return_value=html_bytes)
+        saved_html = {'type': 'file', 'id': 'html-1', 'url': '/api/v1/files/html-1/content', 'name': 'chart.html', 'content_type': 'text/html'}
+        store = AsyncMock(return_value=saved_html)
+        with patch.object(m, '_terminal_helper', side_effect=lambda mod, name: reader if name == 'get_machine_file' else None), patch.object(m._ConversationImages, 'store_file', store):
+            card = json.loads(await bridge.execute({'name': 'display_file', 'call_id': 'c-html', 'arguments': '{"path":"/out/chart.html"}'}, tool))
+
+        self.assertEqual(card['type'], 'embed')
+        self.assertEqual(card['source'], 'open_webui')
+        self.assertTrue(card['download_verified'])
+        self.assertEqual(card['path'], '/api/v1/files/html-1/content')
+        self.assertEqual(card['workspace_path'], '/out/chart.html')
+        self.assertIn('c-html', bridge.displayed_calls)
+        self.assertEqual(len(bridge.output), 2)
+        self.assertEqual(bridge.output[1]['files'], [saved_html])
+        embeds = bridge.output[1].get('embeds')
+        self.assertIsInstance(embeds, list)
+        self.assertEqual(len(embeds), 1)
+        self.assertIn('data-owui-autoheight', embeds[0])
+        self.assertIn("type:'iframe:height'", embeds[0])
+        self.assertIn('<div id="chart">ZTD</div>', embeds[0])
+
+        # Re-displaying the same workspace path replaces the single embed entry cleanly.
+        saved_html2 = {'type': 'file', 'id': 'html-2', 'url': '/api/v1/files/html-2/content', 'name': 'chart.html', 'content_type': 'text/html'}
+        store.return_value = saved_html2
+        with patch.object(m, '_terminal_helper', side_effect=lambda mod, name: reader if name == 'get_machine_file' else None), patch.object(m._ConversationImages, 'store_file', store):
+            card2 = json.loads(await bridge.execute({'name': 'display_file', 'call_id': 'c-html-2', 'arguments': '{"path":"/out/chart.html"}'}, tool))
+        self.assertEqual(card2['path'], '/api/v1/files/html-2/content')
+        self.assertEqual(len(bridge.output), 2)
+        self.assertEqual(len(bridge.output[1]['embeds']), 1)
+
+        # Oversized or non-HTML payloads fall back to standard type="file" without embeds.
+        self.assertIsNone(m._TerminalBridge._prepare_html_embed(b'\xff\xfe\x00not-utf8'))
+        self.assertIsNone(m._TerminalBridge._prepare_html_embed(b'plain text without markup'))
+        self.assertIsNone(m._TerminalBridge._prepare_html_embed(b'<div>' + b'a' * 2_000_005 + b'</div>'))
+        reader.return_value = b'plain text without markup'
+        with patch.object(m, '_terminal_helper', side_effect=lambda mod, name: reader if name == 'get_machine_file' else None), patch.object(m._ConversationImages, 'store_file', store):
+            fallback = json.loads(await bridge.execute({'name': 'display_file', 'call_id': 'c-html-3', 'arguments': '{"path":"/out/chart.html"}'}, tool))
+        self.assertEqual(fallback['type'], 'file')
+        self.assertNotIn('embeds', bridge.output[1])
+
 
 if __name__ == '__main__':
     unittest.main()
