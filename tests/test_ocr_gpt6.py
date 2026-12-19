@@ -24,16 +24,15 @@ class OCRGPT6Tests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(m.Pipe.Valves(OCR_SOL_FALLBACK=True, OCR_TERRA_FALLBACK=False).OCR_SOL_FALLBACK)
         self.assertEqual(m.Pipe.Valves(OCR_FALLBACK_MODEL='gpt-5.6-sol').OCR_FALLBACK_MODEL, 'gpt-6-sol')
 
-    async def test_both_aliases_enter_dedicated_path(self):
+    async def test_gpt6_ocr_enters_dedicated_path(self):
         self.pipe._run_ocr_model = AsyncMock(return_value='ocr-result')
         self.pipe._route_auto_model_and_reasoning = AsyncMock(side_effect=AssertionError('No smart router'))
-        for alias in ('gpt-6-ocr', 'gpt-5.6-ocr'):
-            result = await self.pipe._pipe_impl(
-                {'model': 'openai_responses.' + alias,
-                 'messages': [{'role': 'user', 'content': '전사'}]},
-                {'id': 'u'}, None, AsyncMock(), None, {}, {})
-            self.assertEqual(result, 'ocr-result')
-            self.assertEqual(self.pipe._run_ocr_model.call_args.kwargs['responses_body'].model, 'gpt-6-luna')
+        result = await self.pipe._pipe_impl(
+            {'model': 'openai_responses.gpt-6-ocr',
+             'messages': [{'role': 'user', 'content': '전사'}]},
+            {'id': 'u'}, None, AsyncMock(), None, {}, {})
+        self.assertEqual(result, 'ocr-result')
+        self.assertEqual(self.pipe._run_ocr_model.call_args.kwargs['responses_body'].model, 'gpt-6-luna')
 
     async def run_ocr(self, results, **settings):
         self.pipe.send_openai_responses_nonstreaming_request = AsyncMock(side_effect=results)

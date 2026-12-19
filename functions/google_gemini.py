@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.30.5
+version: 1.31.0
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -65,34 +65,6 @@ RESOLUTION_OPTIONS: List[str] = [
     "1K",
     "2K",
     "4K",
-]
-
-VIDEO_ASPECT_RATIO_OPTIONS: List[str] = [
-    "default",
-    "16:9",
-    "9:16",
-]
-
-VIDEO_RESOLUTION_OPTIONS: List[str] = [
-    "default",
-    "720p",
-    "1080p",
-    "4k",
-]
-
-VIDEO_DURATION_OPTIONS: List[str] = [
-    "default",
-    "4",
-    "5",
-    "6",
-    "8",
-]
-
-VIDEO_PERSON_GENERATION_OPTIONS: List[str] = [
-    "default",
-    "allow_all",
-    "allow_adult",
-    "dont_allow",
 ]
 
 
@@ -295,21 +267,6 @@ class Pipe:
             default=os.getenv("GOOGLE_IMAGE_GENERATION_RESOLUTION", "default"),
             description="Default resolution for image generation.",
             json_schema_extra={"enum": RESOLUTION_OPTIONS},
-        )
-        VIDEO_GENERATION_ASPECT_RATIO: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_ASPECT_RATIO", "default"),
-            description="Default aspect ratio for video generation (16:9 landscape or 9:16 portrait).",
-            json_schema_extra={"enum": VIDEO_ASPECT_RATIO_OPTIONS},
-        )
-        VIDEO_GENERATION_RESOLUTION: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_RESOLUTION", "default"),
-            description="Default resolution for video generation (720p, 1080p, or 4k).",
-            json_schema_extra={"enum": VIDEO_RESOLUTION_OPTIONS},
-        )
-        VIDEO_GENERATION_DURATION: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_DURATION", "default"),
-            description="Default duration in seconds for video generation (4, 5, 6, or 8 - availability varies by model).",
-            json_schema_extra={"enum": VIDEO_DURATION_OPTIONS},
         )
 
     # Configuration valves for the pipeline
@@ -676,20 +633,12 @@ class Pipe:
             default=os.getenv("GOOGLE_INCLUDE_THOUGHTS", "true").lower() == "true",
             description="Enable Gemini thoughts outputs (set false to disable).",
         )
-        THINKING_BUDGET: int = Field(
-            default=int(os.getenv("GOOGLE_THINKING_BUDGET", "-1")),
-            description="Thinking budget for Gemini 2.5 models (0=disabled, -1=dynamic, 1-32768=fixed token limit). "
-            "Not used for Gemini 3 or Gemini 4 Hydrogen/Neon, which use THINKING_LEVEL instead.",
-        )
         THINKING_LEVEL: str = Field(
             default=os.getenv("GOOGLE_THINKING_LEVEL", ""),
             description=(
-                "Manual fallback thinking level. Gemini 4 Hydrogen/Neon uses low/medium/high; xhigh is capped at high. "
-                "Gemini 3.7+ Flash "
-                "supports low/medium/high (minimal is not supported); Gemini 3.5/3.6 "
-                "Flash support minimal/low/medium/high. Some Pro/image variants expose "
-                "narrower sets. Empty string means use the model default when Auto "
-                "Thinking does not apply."
+                "Manual fallback thinking level. Gemini 4 Hydrogen/Neon and Gemini 3.8+ Flash "
+                "use low/medium/high (xhigh is capped at high). Nano Banana 2 (gemini-3.1-flash-image) "
+                "uses minimal/high. Empty string uses the model default when Auto Thinking does not apply."
             ),
         )
         USE_VERTEX_AI: bool = Field(
@@ -805,12 +754,12 @@ class Pipe:
         MODEL_ADDITIONAL: str = Field(
             default=os.getenv(
                 "GOOGLE_MODEL_ADDITIONAL",
-                "gemini-4-hydrogen,gemini-4-neon,gemini-3.7-flash,gemini-3.1-flash-image",
+                "gemini-4-hydrogen,gemini-4-neon,gemini-3.8-flash,gemini-3.1-flash-image",
             ),
             description=(
                 "A comma-separated list of model IDs to manually add to the list of "
-                "available models. Defaults include Gemini 4 Hydrogen/Neon, Gemini 3.7 Flash and the GA "
-                "Nano Banana 2 model gemini-3.1-flash-image."
+                "available models. Defaults include Gemini 4 Hydrogen/Neon, Gemini 3.8 Flash and "
+                "Nano Banana 2 (gemini-3.1-flash-image)."
             ),
         )
         MODEL_WHITELIST: str = Field(
@@ -890,45 +839,6 @@ class Pipe:
                 "reattaching it, use the most recent image found in chat history "
                 "instead of sending every historical image."
             ),
-        )
-
-        # Video Generation Configuration (Veo models)
-        VIDEO_GENERATION_ASPECT_RATIO: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_ASPECT_RATIO", "default"),
-            description="Default aspect ratio for video generation (16:9 landscape or 9:16 portrait).",
-            json_schema_extra={"enum": VIDEO_ASPECT_RATIO_OPTIONS},
-        )
-        VIDEO_GENERATION_RESOLUTION: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_RESOLUTION", "default"),
-            description="Default resolution for video generation (720p, 1080p, or 4k).",
-            json_schema_extra={"enum": VIDEO_RESOLUTION_OPTIONS},
-        )
-        VIDEO_GENERATION_DURATION: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_DURATION", "default"),
-            description="Default duration in seconds for video generation (4, 5, 6, or 8 - availability varies by model).",
-            json_schema_extra={"enum": VIDEO_DURATION_OPTIONS},
-        )
-        VIDEO_GENERATION_NEGATIVE_PROMPT: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_NEGATIVE_PROMPT", ""),
-            description="Default negative prompt for video generation (describes what not to include).",
-        )
-        VIDEO_GENERATION_PERSON_GENERATION: str = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_PERSON_GENERATION", "default"),
-            description="Controls generation of people in videos (allow_all, allow_adult, dont_allow).",
-            json_schema_extra={"enum": VIDEO_PERSON_GENERATION_OPTIONS},
-        )
-        VIDEO_GENERATION_ENHANCE_PROMPT: bool = Field(
-            default=os.getenv("GOOGLE_VIDEO_GENERATION_ENHANCE_PROMPT", "true").lower()
-            == "true",
-            description="Enable prompt enhancement for video generation.",
-        )
-        VIDEO_POLL_INTERVAL: int = Field(
-            default=int(os.getenv("GOOGLE_VIDEO_POLL_INTERVAL", "10")),
-            description="Polling interval in seconds when waiting for video generation to complete.",
-        )
-        VIDEO_POLL_TIMEOUT: int = Field(
-            default=int(os.getenv("GOOGLE_VIDEO_POLL_TIMEOUT", "600")),
-            description="Maximum time in seconds to wait for video generation before timing out (0=no limit).",
         )
 
     # ---------------- Internal Helpers ---------------- #
@@ -1477,15 +1387,15 @@ class Pipe:
             value = value.rsplit("/", 1)[-1]
 
         # Already a real/virtual model ID. Do NOT treat the version dot
-        # (e.g. "3.7") as an Open WebUI pipe separator.
-        if value.startswith(("gemini-", "veo-")):
+        # (e.g. "3.8") as an Open WebUI pipe separator.
+        if value.startswith("gemini-"):
             return value
 
         # Open WebUI pipe IDs are typically "<pipe_id>.<base_model_id>".
         # Only strip the prefix if the suffix actually looks like a model ID.
         if "." in value:
             _prefix, candidate = value.split(".", 1)
-            if candidate.startswith(("gemini-", "veo-")):
+            if candidate.startswith("gemini-"):
                 return candidate
 
         return value
@@ -1552,10 +1462,7 @@ class Pipe:
                     actions = model.supported_actions
                     model_id_stripped = self.strip_prefix(model.name)
                     is_content_model = actions is None or "generateContent" in actions
-                    is_video_model = (
-                        actions is not None and "generateVideos" in actions
-                    ) or model_id_stripped.startswith("veo-")
-                    if is_content_model or is_video_model:
+                    if is_content_model and model_id_stripped.startswith("gemini-"):
                         model_id = model_id_stripped
                         model_name = model.display_name or model_id
 
@@ -1566,19 +1473,11 @@ class Pipe:
                         if supports_image_generation:
                             model_name += " 🎨"  # Add image generation indicator
 
-                        # Check if model supports video generation
-                        supports_video_generation = self._check_video_generation_support(
-                            model_id
-                        )
-                        if supports_video_generation:
-                            model_name += " 🎬"  # Add video generation indicator
-
                         available_models.append(
                             {
                                 "id": model_id,
                                 "name": model_name,
                                 "image_generation": supports_image_generation,
-                                "video_generation": supports_video_generation,
                             }
                         )
 
@@ -1594,21 +1493,16 @@ class Pipe:
                         "id": model_id,
                         "name": model_name,
                         "image_generation": False,
-                        "video_generation": False,
                     })
                     if model_map[model_id]["name"] == model_id:
                         model_map[model_id]["name"] = model_name
-
-                # Nano Banana 2 preview was shut down in June 2026. Do not expose
-                # the retired preview ID even if a stale SDK/cache still lists it.
-                model_map.pop("gemini-3.1-flash-image-preview", None)
 
                 # Present the GA image model with the familiar product name.
                 if "gemini-3.1-flash-image" in model_map:
                     model_map["gemini-3.1-flash-image"]["name"] = "Nano Banana 2 🎨"
 
-                # Add an Open WebUI-only virtual OCR model. It is never sent to the
-                # Google API directly; _prepare_model_id() maps it to OCR_BASE_MODEL_ID.
+                # Add Open WebUI-only virtual OCR models. They are never sent to the
+                # Google API directly; _prepare_model_id() maps them to the real model.
                 if self.valves.ENABLE_OCR_VIRTUAL_MODEL:
                     for model_id, model_name in (
                         ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
@@ -1618,7 +1512,6 @@ class Pipe:
                             "id": f"{model_id}-ocr",
                             "name": f"{model_name} 한글 OCR (High-Res)",
                             "image_generation": False,
-                            "video_generation": False,
                         }
                     ocr_virtual_id = self.strip_prefix(
                         self.valves.OCR_VIRTUAL_MODEL_ID or ""
@@ -1626,11 +1519,8 @@ class Pipe:
                     if ocr_virtual_id:
                         model_map[ocr_virtual_id] = {
                             "id": ocr_virtual_id,
-                            "name": self.valves.OCR_VIRTUAL_MODEL_NAME.replace(
-                                "Gemini 3.7 Flash OCR", "Gemini 3.8 Flash OCR"
-                            ),
+                            "name": self.valves.OCR_VIRTUAL_MODEL_NAME,
                             "image_generation": False,
-                            "video_generation": False,
                         }
                         self.log.debug(
                             "Added virtual OCR model '%s' -> '%s'",
@@ -1651,11 +1541,10 @@ class Pipe:
                     }
                     self.log.debug(f"After whitelist filter: {len(filtered_models)} models")
                 else:
-                    # If no whitelist, filter to only include models starting with 'gemini-' or 'veo-'
                     filtered_models = {
                         k: v
                         for k, v in model_map.items()
-                        if k.startswith("gemini-") or k.startswith("veo-")
+                        if k.startswith("gemini-")
                     }
                     self.log.debug(f"After prefix filter: {len(filtered_models)} models")
 
@@ -1675,41 +1564,22 @@ class Pipe:
                 return [{"id": "error", "name": f"Could not fetch models: {str(e)}"}]
 
     def _check_image_generation_support(self, model_id: str) -> bool:
-        """
-        Check if a model supports image generation.
-
-        Args:
-            model_id: The model ID to check
-
-        Returns:
-            True if the model supports image generation, False otherwise
-        """
-        # Known image generation models (both Gemini 2.5 and Gemini 3)
-        image_generation_models = [
-            "gemini-2.5-flash-image",
-            "gemini-2.5-flash-image-preview",
-            "gemini-3-flash-image",
-            "gemini-3-flash-image-preview",
+        """Check if a model supports image generation (Nano Banana 2 / Gemini image models)."""
+        image_generation_models = (
             "gemini-3.1-flash-image",
             "gemini-3.1-flash-lite-image",
-            "gemini-3-pro-image",
-        ]
-
-        # Check for exact matches or pattern matches
+        )
         for pattern in image_generation_models:
             if model_id == pattern or pattern in model_id:
                 return True
-
-        # Additional pattern checking for future models
         if "image" in model_id.lower() and (
             "generation" in model_id.lower() or "preview" in model_id.lower()
         ):
             return True
-
         return False
 
     def _is_gemini_3_family_model(self, model_id: str) -> bool:
-        """Return True for Gemini 3.x model IDs, including Gemini 3.1+."""
+        """Return True for Gemini 3.x model IDs."""
         model_lower = model_id.lower()
         return model_lower.startswith("gemini-3-") or model_lower.startswith(
             "gemini-3."
@@ -1717,7 +1587,7 @@ class Pipe:
 
     @staticmethod
     def _gemini_version_tuple(model_id: str) -> Optional[Tuple[int, int]]:
-        """Extract the major/minor Gemini version from IDs such as gemini-3.7-flash."""
+        """Extract the major/minor Gemini version from IDs such as gemini-3.8-flash."""
         match = re.match(r"^gemini-(\d+)(?:\.(\d+))?(?:-|$)", model_id.lower())
         if not match:
             return None
@@ -1726,17 +1596,8 @@ class Pipe:
         return major, minor
 
     def _uses_modern_sampling_config(self, model_id: str) -> bool:
-        """
-        Return True for models that should not receive temperature/top_p/top_k.
-
-        Google documents this breaking change for Gemini 3.6 Flash and all future
-        Gemini releases, and also for Gemini 3.5 Flash-Lite. Keeping the check
-        version-based makes Gemini 3.7+ work without another code update.
-        """
-        model_lower = model_id.lower()
-        if model_lower.startswith("gemini-3.5-flash-lite"):
-            return True
-        version = self._gemini_version_tuple(model_lower)
+        """Return True for modern Gemini releases (3.8+ / 4.x) that omit temperature/top_p/top_k."""
+        version = self._gemini_version_tuple(model_id.lower())
         return bool(version and version >= (3, 6))
 
     def _is_gemini_3_image_model(self, model_id: str) -> bool:
@@ -1746,117 +1607,40 @@ class Pipe:
         ) and self._check_image_generation_support(model_id)
 
     def _check_image_config_support(self, model_id: str) -> bool:
-        """
-        Check if a model supports ImageConfig (aspect_ratio and image_size parameters).
-
-        ImageConfig is only supported by Gemini 3 image generation models.
-        Gemini 2.5 image models support image generation but not ImageConfig.
-
-        Args:
-            model_id: The model ID to check
-
-        Returns:
-            True if the model supports ImageConfig, False otherwise
-        """
+        """Check if a model supports ImageConfig (aspect_ratio and image_size parameters)."""
         return self._is_gemini_3_image_model(model_id)
 
     def _check_thinking_support(self, model_id: str) -> bool:
-        """
-        Check if a model supports the thinking feature.
-
-        Args:
-            model_id: The model ID to check
-
-        Returns:
-            True if the model supports thinking, False otherwise
-        """
-        # Models that do NOT support thinking
-        non_thinking_models = [
-            "gemini-2.5-flash-image-preview",
-            "gemini-2.5-flash-image",
-        ]
-
-        # Check for exact matches
-        for pattern in non_thinking_models:
-            if model_id == pattern or pattern in model_id:
-                return False
-
-        # Gemini 3 image models support thinking and thinking-level controls.
-        if self._is_gemini_3_image_model(model_id):
-            return True
-
-        # Older image generation preview models typically don't support thinking.
-        if "image" in model_id.lower() and (
-            "generation" in model_id.lower() or "preview" in model_id.lower()
-        ):
-            return False
-
-        return model_id.startswith("gemini-2.5-") or self._check_thinking_level_support(model_id)
+        """Check if a model supports Gemini thinking_level configuration."""
+        return self._check_thinking_level_support(model_id)
 
     def _check_thinking_level_support(self, model_id: str) -> bool:
-        """
-        Check if a model supports the thinking_level parameter.
-
-        Gemini 3 and Gemini 4 Hydrogen/Neon use thinking_level, never thinking_budget.
-        Other models (like Gemini 2.5) use thinking_budget instead.
-
-        Args:
-            model_id: The model ID to check
-
-        Returns:
-            True if the model supports thinking_level, False otherwise
-        """
-        return self._is_gemini_3_family_model(model_id) or model_id.lower() in {"gemini-4-hydrogen", "gemini-4-neon"}
+        """Return True for Gemini 3.x and Gemini 4 models that use thinking_level."""
+        version = self._gemini_version_tuple(model_id.lower())
+        return bool(version and version[0] >= 3)
 
     def _get_supported_thinking_levels(self, model_id: str) -> List[str]:
-        """Return known/compatible thinking levels for the selected Gemini model.
-
-        Google documents Gemini 3.7 Flash (and current 3.8 Flash) as supporting
-        low/medium/high only; sending minimal to 3.7 returns an API error.
-        Gemini 3.5/3.6 Flash support minimal/low/medium/high. Nano Banana 2
-        (Gemini 3.1 Flash Image) supports minimal/high.
-        """
+        """Return supported thinking levels for Gemini 4 Hydrogen/Neon, 3.8+ Flash, and Nano Banana 2."""
         model_lower = model_id.lower()
 
         if model_lower in {"gemini-4-hydrogen", "gemini-4-neon"}:
             return ["low", "medium", "high", "xhigh"]
 
-        # Nano Banana 2 / Flash-Lite Image use a deliberately narrow control surface.
         if model_lower.startswith(
             "gemini-3.1-flash-lite-image"
         ) or model_lower.startswith("gemini-3.1-flash-image"):
             return ["minimal", "high"]
 
         version = self._gemini_version_tuple(model_lower)
-
-        # Gemini 3.7+ Flash currently supports low/medium/high (no minimal).
         if (
             "flash" in model_lower
             and "image" not in model_lower
             and version is not None
-            and version >= (3, 7)
+            and version >= (3, 8)
         ):
             return ["low", "medium", "high"]
 
-        # Gemini 3.5/3.6 Flash and Gemini 3 Flash preview expose all four levels.
-        if (
-            "flash" in model_lower
-            and "image" not in model_lower
-            and (
-                model_lower.startswith("gemini-3-flash")
-                or (version is not None and (3, 5) <= version < (3, 7))
-            )
-        ):
-            return ["minimal", "low", "medium", "high"]
-
-        if model_lower.startswith("gemini-3.1-pro"):
-            return ["low", "medium", "high"]
-
-        if model_lower.startswith("gemini-3-pro"):
-            return ["low", "high"]
-
-        if self._is_gemini_3_family_model(model_id):
-            # Conservative fallback for unknown Gemini 3 variants.
+        if self._check_thinking_level_support(model_id):
             return ["low", "high"]
 
         return []
@@ -1935,40 +1719,6 @@ class Pipe:
         )
         return None
 
-    def _validate_thinking_budget(self, budget: int) -> int:
-        """
-        Validate and normalize the thinking budget value.
-
-        Args:
-            budget: The thinking budget integer to validate
-
-        Returns:
-            Validated budget: -1 for dynamic, 0 to disable, or 1-32768 for fixed limit
-        """
-        # -1 means dynamic thinking (let the model decide)
-        if budget == -1:
-            return -1
-
-        # 0 means disable thinking
-        if budget == 0:
-            return 0
-
-        # Validate positive range (1-32768)
-        if budget > 0:
-            if budget > 32768:
-                self.log.warning(
-                    f"Thinking budget {budget} exceeds maximum of 32768. Clamping to 32768."
-                )
-                return 32768
-            return budget
-
-        # Negative values (except -1) are invalid, treat as -1 (dynamic)
-        self.log.warning(
-            f"Invalid thinking budget {budget}. Only -1 (dynamic), 0 (disabled), or 1-32768 are valid. "
-            "Falling back to dynamic thinking."
-        )
-        return -1
-
     def _validate_aspect_ratio(self, aspect_ratio: str) -> Optional[str]:
         """
         Validate and normalize the aspect ratio value.
@@ -2021,12 +1771,6 @@ class Pipe:
         )
         return "2K"
 
-    def _check_video_generation_support(self, model_id: str) -> bool:
-        model_lower = model_id.lower()
-        return model_lower.startswith("veo-") or (
-            "veo" in model_lower and "generate" in model_lower
-        )
-
     @staticmethod
     def _is_open_webui_image_tool(tool_name: str) -> bool:
         """Return True for Open WebUI's built-in image generation tools."""
@@ -2061,28 +1805,6 @@ class Pipe:
             self.log.warning(f"Failed to emit generated image files: {emit_error}")
             return False
 
-    async def _emit_generated_video_files(
-        self,
-        video_files: List[Dict[str, Any]],
-        __event_emitter__: Optional[Callable],
-    ) -> bool:
-        """Persist generated videos on the assistant message via Open WebUI files."""
-        if not video_files or not __event_emitter__:
-            return False
-
-        try:
-            await self._emit_optional(
-                __event_emitter__,
-                {
-                    "type": "files",
-                    "data": {"files": video_files},
-                },
-            )
-            return True
-        except Exception as emit_error:
-            self.log.warning(f"Failed to emit generated video files: {emit_error}")
-            return False
-
     @staticmethod
     def _build_generated_image_file(
         content_url: str,
@@ -2097,232 +1819,6 @@ class Pipe:
             "name": name,
             "meta": {"content_type": mime_type},
         }
-
-    @staticmethod
-    def _build_generated_video_file(
-        file_id: str,
-        content_url: str,
-        filename: str,
-        mime_type: str,
-        size: int,
-    ) -> Dict[str, Any]:
-        """Build a chat file entry that matches Open WebUI's file attachment shape."""
-        return {
-            "id": file_id,
-            "type": "file",
-            "url": content_url,
-            "name": filename,
-            "filename": filename,
-            "size": size,
-            "content_type": mime_type,
-            "meta": {
-                "content_type": mime_type,
-                "size": size,
-            },
-        }
-
-    def _check_veo_3_1_support(self, model_id: str) -> bool:
-        """Check if a Veo model is version 3.1 (supports reference images, interpolation, 4k, extension)."""
-        return "veo-3.1" in model_id.lower()
-
-    def _get_veo_model_capabilities(self, model_id: str) -> Dict[str, Any]:
-        """Return per-model feature support matrix based on official Google Veo documentation."""
-        model_lower = model_id.lower()
-        is_fast = "fast" in model_lower
-
-        # `enhance_prompt` is no longer accepted by any current Veo model in the
-        # Gemini API (it was a legacy Vertex-only parameter and the public Veo
-        # API parameter table no longer lists it). Sending it now produces
-        # `400 INVALID_ARGUMENT: enhancePrompt isn't supported by this model`.
-        if "veo-3.1" in model_lower:
-            return {
-                "version": "3.1",
-                "is_fast": is_fast,
-                "supports_enhance_prompt": False,
-                "supports_resolution": True,
-                "valid_resolutions": ["720p", "1080p", "4k"],
-                "valid_durations": [4, 6, 8],
-                "max_videos": 1,
-                "supports_reference_images": True,
-                "supports_last_frame": True,
-                "supports_extension": True,
-            }
-        if "veo-3" in model_lower:
-            return {
-                "version": "3",
-                "is_fast": is_fast,
-                "supports_enhance_prompt": False,
-                "supports_resolution": True,
-                "valid_resolutions": ["720p", "1080p"],
-                "valid_durations": [8],
-                "max_videos": 1,
-                "supports_reference_images": False,
-                "supports_last_frame": True,
-                "supports_extension": False,
-            }
-        if "veo-2" in model_lower:
-            return {
-                "version": "2",
-                "is_fast": False,
-                "supports_enhance_prompt": False,
-                "supports_resolution": False,
-                "valid_resolutions": [],
-                "valid_durations": [5, 6, 8],
-                "max_videos": 2,
-                "supports_reference_images": False,
-                "supports_last_frame": True,
-                "supports_extension": False,
-            }
-        return {
-            "version": "unknown",
-            "is_fast": is_fast,
-            "supports_enhance_prompt": False,
-            "supports_resolution": False,
-            "valid_resolutions": [],
-            "valid_durations": [8],
-            "max_videos": 1,
-            "supports_reference_images": False,
-            "supports_last_frame": False,
-            "supports_extension": False,
-        }
-
-    def _validate_video_aspect_ratio(self, aspect_ratio: str) -> Optional[str]:
-        if not aspect_ratio or aspect_ratio == "default":
-            return None
-        normalized = aspect_ratio.strip()
-        valid = [r for r in VIDEO_ASPECT_RATIO_OPTIONS if r != "default"]
-        if normalized in valid:
-            return normalized
-        self.log.warning(
-            f"Invalid video aspect ratio '{aspect_ratio}'. Valid: {', '.join(valid)}. Using default."
-        )
-        return None
-
-    def _validate_video_resolution(self, resolution: str) -> Optional[str]:
-        if not resolution or resolution.lower() == "default":
-            return None
-        normalized = resolution.strip().lower()
-        valid = [r for r in VIDEO_RESOLUTION_OPTIONS if r.lower() != "default"]
-        if normalized in valid:
-            return normalized
-        self.log.warning(
-            f"Invalid video resolution '{resolution}'. Valid: {', '.join(valid)}. Using default."
-        )
-        return None
-
-    def _validate_video_duration(self, duration: str) -> Optional[int]:
-        if not duration or duration.lower() == "default":
-            return None
-        valid = {int(d) for d in VIDEO_DURATION_OPTIONS if d != "default"}
-        try:
-            val = int(duration)
-            if val in valid:
-                return val
-        except (ValueError, TypeError):
-            pass
-        self.log.warning(
-            f"Invalid video duration '{duration}'. Valid: {', '.join(str(v) for v in sorted(valid))}. Using default."
-        )
-        return None
-
-    def _build_video_generation_config(
-        self,
-        body: Dict[str, Any],
-        __user__: Optional[dict] = None,
-        model_id: str = "",
-    ) -> types.GenerateVideosConfig:
-        """Build GenerateVideosConfig from valves, user overrides, and model capabilities."""
-        caps = self._get_veo_model_capabilities(model_id)
-
-        user_ar = self._get_user_valve_value(__user__, "VIDEO_GENERATION_ASPECT_RATIO")
-        aspect_ratio = self._validate_video_aspect_ratio(
-            body.get(
-                "aspect_ratio", user_ar or self.valves.VIDEO_GENERATION_ASPECT_RATIO
-            )
-        )
-
-        user_res = self._get_user_valve_value(__user__, "VIDEO_GENERATION_RESOLUTION")
-        resolution = self._validate_video_resolution(
-            body.get("resolution", user_res or self.valves.VIDEO_GENERATION_RESOLUTION)
-        )
-
-        user_dur = self._get_user_valve_value(__user__, "VIDEO_GENERATION_DURATION")
-        duration_seconds = self._validate_video_duration(
-            body.get("duration", user_dur or self.valves.VIDEO_GENERATION_DURATION)
-        )
-
-        negative_prompt = (
-            body.get("negative_prompt", self.valves.VIDEO_GENERATION_NEGATIVE_PROMPT)
-            or None
-        )
-
-        person_generation_raw = body.get(
-            "person_generation", self.valves.VIDEO_GENERATION_PERSON_GENERATION
-        )
-        person_generation = None
-        if person_generation_raw and person_generation_raw != "default":
-            valid_person_values = [
-                v for v in VIDEO_PERSON_GENERATION_OPTIONS if v != "default"
-            ]
-            if person_generation_raw in valid_person_values:
-                person_generation = person_generation_raw
-            else:
-                self.log.warning(
-                    f"Invalid person_generation '{person_generation_raw}'. "
-                    f"Valid: {', '.join(valid_person_values)}. Ignoring."
-                )
-
-        enhance_prompt = body.get(
-            "enhance_prompt", self.valves.VIDEO_GENERATION_ENHANCE_PROMPT
-        )
-
-        number_of_videos_raw = body.get("number_of_videos", 1)
-        try:
-            number_of_videos = int(number_of_videos_raw)
-        except (ValueError, TypeError):
-            self.log.warning(
-                f"Invalid number_of_videos '{number_of_videos_raw}', defaulting to 1"
-            )
-            number_of_videos = 1
-
-        config_params: Dict[str, Any] = {
-            "number_of_videos": min(max(number_of_videos, 1), caps["max_videos"]),
-        }
-
-        # enhance_prompt: not supported by Fast models or Veo 2
-        if caps["supports_enhance_prompt"] and enhance_prompt:
-            config_params["enhance_prompt"] = enhance_prompt
-
-        if aspect_ratio:
-            config_params["aspect_ratio"] = aspect_ratio
-
-        # Resolution: not supported by Veo 2; model-specific valid values
-        if resolution and caps["supports_resolution"]:
-            if resolution in caps["valid_resolutions"]:
-                config_params["resolution"] = resolution
-            else:
-                self.log.warning(
-                    f"Resolution '{resolution}' not supported by {model_id}. "
-                    f"Valid: {', '.join(caps['valid_resolutions'])}. Using default."
-                )
-
-        # Duration: model-specific valid values
-        if duration_seconds:
-            if duration_seconds in caps["valid_durations"]:
-                config_params["duration_seconds"] = duration_seconds
-            else:
-                self.log.warning(
-                    f"Duration {duration_seconds}s not supported by {model_id}. "
-                    f"Valid: {', '.join(str(d) for d in caps['valid_durations'])}. Using default."
-                )
-
-        if negative_prompt:
-            config_params["negative_prompt"] = negative_prompt
-        if person_generation:
-            config_params["person_generation"] = person_generation
-
-        self.log.debug(f"Video generation config for {model_id}: {config_params}")
-        return types.GenerateVideosConfig(**config_params)
 
     def pipes(self) -> List[Dict[str, str]]:
         models = [dict(model) for model in self.get_google_models()]
@@ -2344,7 +1840,6 @@ class Pipe:
                     "id": image_id,
                     "name": image_id + " 🎨",
                     "image_generation": True,
-                    "video_generation": False,
                 }
             )
         return models
@@ -2358,7 +1853,6 @@ class Pipe:
         virtual_id = self.strip_prefix((self.valves.OCR_VIRTUAL_MODEL_ID or "").strip())
         return requested in {
             virtual_id,
-            "gemini-3.7-flash-ocr",
             "gemini-3.8-flash-ocr",
             "gemini-4-hydrogen-ocr",
             "gemini-4-neon-ocr",
@@ -2401,22 +1895,8 @@ class Pipe:
         is_ocr_alias = self._is_ocr_virtual_model(original_model_id)
         model_id = self.strip_prefix(model_id)
 
-        # Backward compatibility for old chats / saved model selections.
-        # The Nano Banana 2 preview endpoint is retired; transparently map it
-        # to the GA model instead of allowing a Google 404.
-        retired_image_aliases = {
-            "gemini-3.1-flash-image-preview": "gemini-3.1-flash-image",
-            "gemini-nano-banana-2": "gemini-3.1-flash-image",
-            "nano-banana-2": "gemini-3.1-flash-image",
-        }
-        if model_id in retired_image_aliases:
-            mapped = retired_image_aliases[model_id]
-            self.log.info(
-                "Mapped retired/virtual image model '%s' to GA model '%s'",
-                model_id,
-                mapped,
-            )
-            return mapped
+        if model_id in {"gemini-nano-banana-2", "nano-banana-2"}:
+            return "gemini-3.1-flash-image"
 
         if is_ocr_alias:
             # Dedicated Gemini 4 aliases must not inherit a persisted Flash base.
@@ -2425,9 +1905,6 @@ class Pipe:
             base_model_id = self.strip_prefix(
                 (self.valves.OCR_BASE_MODEL_ID or "").strip()
             )
-            # Upgrade the old persisted OCR default as well as fresh installs.
-            if base_model_id == "gemini-3.7-flash":
-                base_model_id = "gemini-3.8-flash"
             if not base_model_id.startswith("gemini-"):
                 raise ValueError(
                     "OCR_BASE_MODEL_ID must be a Gemini model ID "
@@ -2440,27 +1917,24 @@ class Pipe:
             )
             return base_model_id
 
-        valid_prefixes = ("gemini-", "veo-")
-
-        # If the model ID doesn't match a known prefix, try to find it by name
-        if not model_id.startswith(valid_prefixes):
+        # If the model ID doesn't start with gemini-, try to find it by display name
+        if not model_id.startswith("gemini-"):
             models_list = self.get_google_models()
             found_model = next(
                 (m["id"] for m in models_list if m["name"] == original_model_id), None
             )
-            if found_model and found_model.startswith(valid_prefixes):
+            if found_model and found_model.startswith("gemini-"):
                 model_id = found_model
                 self.log.debug(
                     f"Mapped model name '{original_model_id}' to model ID '{model_id}'"
                 )
             else:
-                if not model_id.startswith(valid_prefixes):
-                    self.log.error(
-                        f"Invalid or unsupported model ID: '{original_model_id}'"
-                    )
-                    raise ValueError(
-                        f"Invalid or unsupported Google model ID or name: '{original_model_id}'"
-                    )
+                self.log.error(
+                    f"Invalid or unsupported model ID: '{original_model_id}'"
+                )
+                raise ValueError(
+                    f"Invalid or unsupported Google model ID or name: '{original_model_id}'"
+                )
 
         return model_id
 
@@ -4148,140 +3622,6 @@ class Pipe:
             # Fallback to data URL if upload fails
             return f"data:{mime_type};base64,{image_data}"
 
-    async def _upload_video(
-        self,
-        __request__: Request,
-        user: UserModel,
-        video_data: bytes,
-        mime_type: str = "video/mp4",
-        chat_id: Optional[str] = None,
-        message_id: Optional[str] = None,
-    ) -> Tuple[str, Dict[str, Any]]:
-        """Upload generated video to Open WebUI's file system.
-
-        Returns:
-            Tuple of (content_url, file_entry)
-        """
-        bio = io.BytesIO(video_data)
-        bio.seek(0)
-
-        extension = "mp4"
-        if "webm" in mime_type:
-            extension = "webm"
-
-        filename = f"veo-generated-{uuid.uuid4().hex}.{extension}"
-
-        async with get_async_db_context() as db:
-            up_obj = await upload_file(
-                request=__request__,
-                background_tasks=BackgroundTasks(),
-                file=UploadFile(
-                    file=bio,
-                    filename=filename,
-                    headers=Headers({"content-type": mime_type}),
-                ),
-                process=False,
-                user=user,
-                metadata={"mime_type": mime_type, "source": "veo_video_generation"},
-                db=db,
-            )
-
-            if chat_id and message_id:
-                try:
-                    await Chats.insert_chat_files(
-                        chat_id=chat_id,
-                        message_id=message_id,
-                        file_ids=[up_obj.id],
-                        user_id=user.id,
-                        db=db,
-                    )
-                except Exception as chat_file_error:
-                    self.log.warning(
-                        f"Failed to link generated video file to chat message: {chat_file_error}"
-                    )
-
-        content_url = str(
-            __request__.app.url_path_for("get_file_content_by_id", id=up_obj.id)
-        )
-        self.log.debug(
-            f"Video upload completed. File ID: {up_obj.id}, Size: {len(video_data)} bytes"
-        )
-        return content_url, self._build_generated_video_file(
-            file_id=up_obj.id,
-            content_url=content_url,
-            filename=filename,
-            mime_type=mime_type,
-            size=len(video_data),
-        )
-
-    async def _upload_video_with_status(
-        self,
-        video_data: bytes,
-        mime_type: str,
-        __request__: Request,
-        __user__: dict,
-        __event_emitter__: Callable,
-        __metadata__: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-        """Upload video with status updates and data-URL fallback.
-
-        Returns:
-            Tuple of (file_entry_or_None, content_url_or_data_url_or_None)
-        """
-        try:
-            await self._emit_optional(
-                __event_emitter__,
-                {
-                    "type": "status",
-                    "data": {
-                        "action": "video_upload",
-                        "description": "Uploading generated video to your library...",
-                        "done": False,
-                    },
-                },
-            )
-
-            self.user = user = await Users.get_user_by_id(__user__["id"])
-            chat_id = __metadata__.get("chat_id") if __metadata__ else None
-            message_id = __metadata__.get("message_id") if __metadata__ else None
-            video_url, file_entry = await self._upload_video(
-                __request__=__request__,
-                user=user,
-                video_data=video_data,
-                mime_type=mime_type,
-                chat_id=chat_id,
-                message_id=message_id,
-            )
-
-            await self._emit_optional(
-                __event_emitter__,
-                {
-                    "type": "status",
-                    "data": {
-                        "action": "video_upload",
-                        "description": "Video uploaded successfully!",
-                        "done": True,
-                    },
-                },
-            )
-            return file_entry, video_url
-
-        except Exception as e:
-            self.log.warning(f"Video upload failed, falling back to data URL: {e}")
-            video_data_b64 = base64.b64encode(video_data).decode("utf-8")
-            await self._emit_optional(
-                __event_emitter__,
-                {
-                    "type": "status",
-                    "data": {
-                        "action": "video_upload",
-                        "description": "Using inline video (upload failed)",
-                        "done": True,
-                    },
-                },
-            )
-            return None, f"data:{mime_type};base64,{video_data_b64}"
-
     def _get_user_valve_value(
         self, __user__: Optional[dict], valve_name: str
     ) -> Optional[str]:
@@ -4431,17 +3771,11 @@ class Pipe:
         return False
 
     def _is_auto_thinking_candidate_model(self, model_id: str) -> bool:
-        """Auto-route thinking for Gemini 3.x Flash and Gemini 4 Hydrogen/Neon.
-
-        OCR, image, video, Pro, and older Gemini 2.5 models keep their existing
-        dedicated/default thinking behavior.
-        """
+        """Auto-route thinking for Gemini 3.8+ Flash and Gemini 4 Hydrogen/Neon."""
         model_lower = str(model_id or "").lower()
         if not self._check_thinking_level_support(model_lower):
             return False
         if self._check_image_generation_support(model_lower):
-            return False
-        if self._check_video_generation_support(model_lower):
             return False
         return model_lower in {"gemini-4-hydrogen", "gemini-4-neon"} or (
             "flash" in model_lower and "image" not in model_lower
@@ -5252,94 +4586,49 @@ class Pipe:
                     )
                 thinking_config_params["include_thoughts"] = include_thoughts
 
-                # Check if model supports thinking_level (Gemini 3 models)
-                if self._check_thinking_level_support(model_id):
-                    # For Gemini 3 models, use thinking_level (not thinking_budget)
-                    # Per-chat reasoning_effort overrides environment-level THINKING_LEVEL
-                    reasoning_effort = (
-                        self.valves.OCR_THINKING_LEVEL
-                        if ocr_mode
-                        else body.get("reasoning_effort")
+                # Gemini 3.x / Gemini 4 models use thinking_level (not thinking_budget).
+                # Per-chat reasoning_effort overrides environment-level THINKING_LEVEL.
+                reasoning_effort = (
+                    self.valves.OCR_THINKING_LEVEL
+                    if ocr_mode
+                    else body.get("reasoning_effort")
+                )
+                validated_level = None
+                source = "OCR_THINKING_LEVEL" if ocr_mode else None
+
+                if reasoning_effort:
+                    validated_level = self._validate_thinking_level(
+                        reasoning_effort, model_id
                     )
-                    validated_level = None
-                    source = "OCR_THINKING_LEVEL" if ocr_mode else None
-
-                    if reasoning_effort:
-                        validated_level = self._validate_thinking_level(
-                            reasoning_effort, model_id
+                    if validated_level and not ocr_mode:
+                        source = (
+                            "AUTO_THINKING"
+                            if body.get("_google_auto_thinking")
+                            else "per-chat reasoning_effort"
                         )
-                        if validated_level and not ocr_mode:
-                            source = (
-                                "AUTO_THINKING"
-                                if body.get("_google_auto_thinking")
-                                else "per-chat reasoning_effort"
-                            )
-                        elif not validated_level:
-                            self.log.debug(
-                                f"Invalid reasoning_effort '{reasoning_effort}', falling back to THINKING_LEVEL"
-                            )
-
-                    # Fall back to environment-level THINKING_LEVEL for normal
-                    # models. OCR uses its own dedicated OCR_THINKING_LEVEL.
-                    if not validated_level and not ocr_mode:
-                        validated_level = self._validate_thinking_level(
-                            self.valves.THINKING_LEVEL, model_id
+                    elif not validated_level:
+                        self.log.debug(
+                            f"Invalid reasoning_effort '{reasoning_effort}', falling back to THINKING_LEVEL"
                         )
-                        if validated_level:
-                            source = "THINKING_LEVEL"
 
+                # Fall back to environment-level THINKING_LEVEL for normal
+                # models. OCR uses its own dedicated OCR_THINKING_LEVEL.
+                if not validated_level and not ocr_mode:
+                    validated_level = self._validate_thinking_level(
+                        self.valves.THINKING_LEVEL, model_id
+                    )
                     if validated_level:
-                        thinking_config_params["thinking_level"] = validated_level
-                        self.log.debug(
-                            f"Using thinking_level='{validated_level}' from {source} for model {model_id}"
-                        )
-                    else:
-                        self.log.debug(
-                            f"Using default thinking level for model {model_id}"
-                        )
+                        source = "THINKING_LEVEL"
+
+                if validated_level:
+                    thinking_config_params["thinking_level"] = validated_level
+                    self.log.debug(
+                        f"Using thinking_level='{validated_level}' from {source} for model {model_id}"
+                    )
                 else:
-                    # For non-Gemini 3 models (e.g., Gemini 2.5), use thinking_budget
-                    # Body-level thinking_budget overrides environment-level THINKING_BUDGET
-                    body_thinking_budget = body.get("thinking_budget")
-                    validated_budget = None
-                    source = None
-
-                    if body_thinking_budget is not None:
-                        validated_budget = self._validate_thinking_budget(
-                            body_thinking_budget
-                        )
-                        if validated_budget is not None:
-                            source = "body thinking_budget"
-                        else:
-                            self.log.debug(
-                                f"Invalid body thinking_budget '{body_thinking_budget}', falling back to THINKING_BUDGET"
-                            )
-
-                    # Fall back to environment-level THINKING_BUDGET
-                    if validated_budget is None:
-                        validated_budget = self._validate_thinking_budget(
-                            self.valves.THINKING_BUDGET
-                        )
-                        if validated_budget is not None:
-                            source = "THINKING_BUDGET"
-
-                    if validated_budget == 0:
-                        # Disable thinking if budget is 0
-                        thinking_config_params["thinking_budget"] = 0
-                        self.log.debug(
-                            f"Thinking disabled via thinking_budget=0 from {source} for model {model_id}"
-                        )
-                    elif validated_budget is not None and validated_budget > 0:
-                        thinking_config_params["thinking_budget"] = validated_budget
-                        self.log.debug(
-                            f"Using thinking_budget={validated_budget} from {source} for model {model_id}"
-                        )
-                    else:
-                        # -1 or None means dynamic thinking
-                        thinking_config_params["thinking_budget"] = -1
-                        self.log.debug(
-                            f"Using dynamic thinking (model decides) for model {model_id}"
-                        )
+                    self.log.debug(
+                        f"Using default thinking level for model {model_id}"
+                    )
 
                 gen_config_params["thinking_config"] = types.ThinkingConfig(
                     **thinking_config_params
@@ -6566,257 +5855,6 @@ class Pipe:
 
         return None
 
-    async def _generate_video(
-        self,
-        body: Dict[str, Any],
-        model_id: str,
-        __event_emitter__: Callable,
-        __request__: Optional[Request] = None,
-        __user__: Optional[dict] = None,
-        __metadata__: Optional[Dict[str, Any]] = None,
-    ) -> Union[str, Dict[str, Any]]:
-        """Generate video using Google Veo models (long-running operation with polling)."""
-
-        async def emit_status(description: str, done: bool) -> None:
-            if not __event_emitter__:
-                return
-            try:
-                await self._emit_optional(
-                    __event_emitter__,
-                    {
-                        "type": "status",
-                        "data": {
-                            "action": "video_generation",
-                            "description": description,
-                            "done": done,
-                        },
-                    },
-                )
-            except Exception as e:
-                self.log.warning(f"Failed to emit video status event: {e}")
-
-        messages = body.get("messages", [])
-        last_user_msg = next(
-            (m for m in reversed(messages) if m.get("role") == "user"), None
-        )
-        if not last_user_msg:
-            return "Error: No user message found for video generation"
-
-        prompt, images = await self._extract_images_from_message(last_user_msg)
-        if not prompt:
-            return "Error: No prompt provided for video generation"
-
-        # Convert first attached image to types.Image for image-to-video
-        reference_image = None
-        if images:
-            first_img = images[0]
-            try:
-                img_data = first_img.get("inline_data", {})
-                raw_data = img_data.get("data", "")
-                img_bytes = base64.b64decode(raw_data)
-                reference_image = types.Image(
-                    image_bytes=img_bytes,
-                    mime_type=img_data.get("mime_type", "image/png"),
-                )
-                self.log.debug("Using attached image for image-to-video generation")
-            except Exception as e:
-                self.log.warning(f"Failed to convert image for Veo: {e}")
-
-        config = self._build_video_generation_config(body, __user__, model_id=model_id)
-
-        await emit_status(f"Starting video generation with {model_id}...", False)
-
-        client = self._get_client()
-        try:
-            try:
-                generate_kwargs: Dict[str, Any] = {
-                    "model": model_id,
-                    "prompt": prompt,
-                    "config": config,
-                }
-                if reference_image:
-                    generate_kwargs["image"] = reference_image
-                operation = await client.aio.models.generate_videos(**generate_kwargs)
-            except Exception as e:
-                self.log.exception(f"Video generation request failed: {e}")
-                await emit_status(f"Video generation failed: {e}", True)
-                return f"Error starting video generation: {e}"
-
-            poll_interval = max(self.valves.VIDEO_POLL_INTERVAL, 5)
-            poll_timeout = max(self.valves.VIDEO_POLL_TIMEOUT, 0)
-            elapsed = 0
-            while not operation.done:
-                await asyncio.sleep(poll_interval)
-                elapsed += poll_interval
-                if poll_timeout > 0 and elapsed >= poll_timeout:
-                    error_msg = (
-                        f"Video generation timed out after {elapsed}s "
-                        f"(limit: {poll_timeout}s)"
-                    )
-                    self.log.error(error_msg)
-                    await emit_status(error_msg, True)
-                    return f"Error: {error_msg}"
-                try:
-                    operation = await client.aio.operations.get(operation)
-                except Exception as e:
-                    self.log.warning(f"Polling error (will retry): {e}")
-                await emit_status(f"Generating video... ({elapsed}s elapsed)", False)
-
-            if operation.error:
-                error_msg = str(operation.error)
-                self.log.error(f"Video generation failed: {error_msg}")
-                await emit_status(f"Video generation failed: {error_msg}", True)
-                return f"Video generation failed: {error_msg}"
-
-            generated_video_files: List[Dict[str, Any]] = []
-            generated_video_links: List[str] = []
-            upload_failure_count = 0
-            attachment_skipped_count = 0
-            response = operation.response
-            if not response or not response.generated_videos:
-                return "Error: No videos were generated"
-
-            for idx, gen_video in enumerate(response.generated_videos):
-                video = gen_video.video
-                if not video:
-                    self.log.warning(f"Video {idx}: no video object in response")
-                    continue
-
-                self.log.debug(
-                    f"Video {idx}: uri={getattr(video, 'uri', None)}, "
-                    f"name={getattr(video, 'name', None)}, "
-                    f"has_bytes={bool(getattr(video, 'video_bytes', None))}"
-                )
-
-                video_bytes = None
-                if getattr(video, "video_bytes", None):
-                    video_bytes = video.video_bytes
-
-                # Download video bytes via SDK (sync version is more reliable)
-                if not video_bytes:
-                    try:
-                        await asyncio.to_thread(client.files.download, file=video)
-                        video_bytes = getattr(video, "video_bytes", None)
-                        self.log.debug(
-                            f"Video {idx}: SDK download complete, "
-                            f"has_bytes={bool(video_bytes)}"
-                        )
-                    except Exception as dl_err:
-                        self.log.warning(f"Video {idx} SDK download failed: {dl_err}")
-
-                # Fallback: save to temp file via SDK
-                if not video_bytes:
-                    tmp_path = None
-                    try:
-                        import tempfile
-
-                        with tempfile.NamedTemporaryFile(
-                            suffix=".mp4", delete=False
-                        ) as tmp:
-                            tmp_path = tmp.name
-                        await asyncio.to_thread(video.save, tmp_path)
-                        async with aiofiles.open(tmp_path, "rb") as f:
-                            video_bytes = await f.read()
-                        self.log.debug(
-                            f"Video {idx}: temp-file download complete, "
-                            f"size={len(video_bytes)} bytes"
-                        )
-                    except Exception as save_err:
-                        self.log.warning(f"Video {idx} temp-file save failed: {save_err}")
-                    finally:
-                        if tmp_path:
-                            try:
-                                os.unlink(tmp_path)
-                            except OSError:
-                                pass
-
-                if not video_bytes:
-                    self.log.warning(f"Video {idx}: could not obtain video bytes")
-                    continue
-
-                mime_type = getattr(video, "mime_type", "video/mp4") or "video/mp4"
-
-                file_entry = None
-                video_url = None
-                attachment_attempted = False
-                if __request__ and __user__:
-                    attachment_attempted = True
-                    file_entry, video_url = await self._upload_video_with_status(
-                        video_bytes,
-                        mime_type,
-                        __request__,
-                        __user__,
-                        __event_emitter__,
-                        __metadata__,
-                    )
-                else:
-                    video_data_b64 = base64.b64encode(video_bytes).decode("utf-8")
-                    video_url = f"data:{mime_type};base64,{video_data_b64}"
-
-                if file_entry:
-                    generated_video_files.append(file_entry)
-                    if video_url:
-                        generated_video_links.append(
-                            f"[\U0001f3ac Generated Video {idx + 1}]({video_url})"
-                        )
-                    continue
-
-                if attachment_attempted:
-                    upload_failure_count += 1
-                else:
-                    attachment_skipped_count += 1
-
-                if attachment_attempted and video_url and not video_url.startswith("data:"):
-                    generated_video_links.append(
-                        f"[\U0001f3ac Generated Video {idx + 1}]({video_url})"
-                    )
-                elif attachment_attempted:
-                    generated_video_links.append(
-                        f"Generated video {idx + 1}, but it could not be attached to the chat."
-                    )
-                else:
-                    generated_video_links.append(f"Generated video {idx + 1}.")
-
-            await emit_status(f"Video generation complete ({elapsed}s)", True)
-
-            files_emitted = await self._emit_generated_video_files(
-                generated_video_files, __event_emitter__
-            )
-
-            content_parts: List[str] = []
-            if generated_video_files and files_emitted:
-                video_count = len(generated_video_files)
-                content_parts.append(
-                    "Generated video attached."
-                    if video_count == 1
-                    else f"Generated {video_count} videos attached."
-                )
-            else:
-                content_parts.extend(generated_video_links)
-
-            if generated_video_files and not files_emitted:
-                content_parts.extend(generated_video_links)
-
-            if upload_failure_count:
-                content_parts.append("Some videos could not be attached directly.")
-
-            if attachment_skipped_count:
-                content_parts.append(
-                    "Video attachments were skipped because chat upload context was unavailable."
-                )
-
-            content = (
-                "\n\n".join(part for part in content_parts if part)
-                if content_parts
-                else "[No video content generated]"
-            )
-
-            return {
-                "choices": [{"message": {"role": "assistant", "content": content}}],
-            }
-        finally:
-            await self._release_client(client)
-
     @staticmethod
     async def _close_client(client):
         with contextlib.suppress(Exception):
@@ -7397,7 +6435,6 @@ class Pipe:
                 not ocr_mode and not is_background_task
                 and self._hwpx_output_requested(self._last_user_text(body))
                 and not self._check_image_generation_support(model_id)
-                and not self._check_video_generation_support(model_id)
             )
             hwpx_terminal = (
                 hwpx_request
@@ -7431,7 +6468,6 @@ class Pipe:
                 and not is_background_task
                 and model_id.startswith("gemini-")
                 and not self._check_image_generation_support(model_id)
-                and not self._check_video_generation_support(model_id)
             ):
                 last_user_text = self._last_user_text(body)
                 has_user_image = self._last_user_has_image(body)
@@ -7479,18 +6515,6 @@ class Pipe:
                         self.log.warning(
                             "Auto image routing skipped: %s", image_route_error
                         )
-
-            # Route Veo video generation models to dedicated handler
-            if self._check_video_generation_support(model_id):
-                self.log.debug(f"Routing to video generation for model: {model_id}")
-                return await self._generate_video(
-                    body,
-                    model_id,
-                    __event_emitter__,
-                    __request__,
-                    __user__,
-                    __metadata__,
-                )
 
             # Check if this model supports image generation
             supports_image_generation = self._check_image_generation_support(model_id)

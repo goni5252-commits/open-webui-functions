@@ -59,10 +59,14 @@ class HydrogenTests(unittest.TestCase):
         client.models.list.return_value = [types.Model(name=f'models/{self.model_id}', supported_actions=['generateContent'])]
         self.assertEqual(len(self.pipe.get_google_models(force_refresh=True)), 1)
 
-    def test_prefix_and_older_model_compatibility(self):
+    def test_prefix_and_modern_model_only_behavior(self):
         self.assertEqual(self.pipe._prepare_model_id(f'google_gemini.{self.model_id}'), self.model_id)
         self.assertEqual(self.config({'reasoning_effort': 'xhigh'}, 'gemini-3.8-flash').thinking_config.thinking_level.value.lower(), 'high')
-        self.assertEqual(self.config({'thinking_budget': 1024}, 'gemini-2.5-flash').thinking_config.thinking_budget, 1024)
+        self.assertIsNone(self.config({'thinking_budget': 1024}, 'gemini-2.5-flash').thinking_config)
+        self.assertFalse(hasattr(self.pipe.valves, 'THINKING_BUDGET'))
+        self.assertFalse(hasattr(self.pipe.valves, 'VIDEO_GENERATION_ASPECT_RATIO'))
+        with self.assertRaises(ValueError):
+            self.pipe._prepare_model_id('veo-3.1-generate-preview')
 
     def test_auto_levels_followup_and_stale_history(self):
         for text, expected in [('안녕', 'low'), ('장단점을 비교해줘', 'medium'), ('정리를 엄밀하게 증명해줘', 'high')]:

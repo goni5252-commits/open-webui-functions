@@ -285,13 +285,14 @@ class RoutingTests(unittest.IsolatedAsyncioTestCase):
         trivial_body = await self.route(decision("gpt-6-luna", "none", kind="trivial"))
         self.assertEqual((trivial_body.model, trivial_body.reasoning["effort"]), ("gpt-6.1-terra", "low"))
 
-    async def test_legacy_auto_is_still_56_only(self):
-        for model in ("gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"):
-            with self.subTest(model=model):
-                body = await self.route(decision(model), alias="gpt-5.6-auto")
-                self.assertEqual(body.model, model)
-                schema = self.pipe.send_openai_responses_nonstreaming_request.call_args.args[0]["text"]["format"]["schema"]
-                self.assertEqual(schema["properties"]["target_model"]["enum"], ["gpt-5.6-luna", "gpt-5.6-terra", "gpt-5.6-sol"])
+    async def test_legacy_gpt5_models_removed_from_registry(self):
+        for retired in ("gpt-5", "gpt-5.4", "gpt-5.6-auto", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.6-ocr"):
+            self.assertNotIn(retired, m.ModelFamily._SPECS)
+            self.assertNotIn(retired, m.ModelFamily._ALIASES)
+        body = await self.route(decision("gpt-6.2-sol", "low", kind="simple"))
+        self.assertEqual(body.model, "gpt-6.2-sol")
+        schema = self.pipe.send_openai_responses_nonstreaming_request.call_args.args[0]["text"]["format"]["schema"]
+        self.assertEqual(schema["properties"]["target_model"]["enum"], ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"])
 
     async def test_fixed_auto_preserves_model_and_effort_ceiling(self):
         for model in ("gpt-6-luna", "gpt-6-sol", "gpt-6-astra"):
@@ -353,7 +354,7 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertEqual(valves.GPT6_AUTO_ROUTER_MODEL, "gpt-6-luna")
                 self.assertEqual(valves.GPT6_AUTO_MAX_TARGET, "terra")
                 self.assertEqual(valves.GPT6_AUTO_FALLBACK_TARGET, "terra")
-                self.assertEqual(valves.AUTO_MODEL_ROUTER_MODEL, "gpt-5.6-luna")
+                self.assertFalse(hasattr(valves, "AUTO_MODEL_ROUTER_MODEL"))
                 self.assertEqual(valves.API_KEY, "test-only")
         self.assertEqual(m.Pipe.Valves(GPT6_AUTO_FALLBACK_TARGET="astra").GPT6_AUTO_FALLBACK_TARGET, "sol")
         self.assertEqual(m.Pipe.Valves(GPT6_AUTO_ROUTER_MODEL="custom-router").GPT6_AUTO_ROUTER_MODEL, "custom-router")
@@ -375,7 +376,7 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual("temperature" in body, effort == "none")
             self.assertEqual("top_p" in body, effort == "none")
 
-    def test_aliases_efforts_and_legacy_ocr(self):
+    def test_aliases_efforts_and_ocr_model(self):
         for model in ("gpt-6-luna", "gpt-6-sol", "gpt-6-astra"):
             with self.subTest(model=model):
                 body = m.ResponsesBody(model="openai_responses." + model + "-auto", input="hello")
@@ -383,7 +384,7 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertNotIn("_auto_reasoning", body.model_dump())
                 self.assertTrue(m.ModelFamily.supports("function_calling", model))
                 self.assertEqual(m.ModelFamily.normalize_reasoning_effort(model, "minimal"), "low")
-        self.assertEqual(m.ModelFamily.base_model("gpt-5.6-ocr"), "gpt-6-luna")
+        self.assertEqual(m.ModelFamily.base_model("gpt-6-ocr"), "gpt-6-luna")
         self.assertEqual(m.Pipe.Valves().OCR_FALLBACK_MODEL, "gpt-6-sol")
 
     def test_gpt6_sampling_compatibility_and_no_mutation(self):
