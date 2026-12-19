@@ -110,6 +110,7 @@ class FinalFileDeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error['tool_result'], {'path': '/home/user/wrong.hwpx', 'exists': False})
         self.assertIn('absolute', result['instruction'])
         self.assertIn('Do not recreate', result['instruction'])
+        self.assertIn('chmod g+rx', result['instruction'])
         self.assertEqual(bridge.output, [])
 
     async def test_upstream_error_is_preserved_and_corrected_path_can_deliver(self):
@@ -123,6 +124,7 @@ class FinalFileDeliveryTests(unittest.IsolatedAsyncioTestCase):
             success = json.loads(await bridge.deliver_files(['/home/user/final.hwpx']))
         self.assertEqual(failed['errors'][0]['code'], 'display_failed')
         self.assertEqual(failed['errors'][0]['tool_result']['error'], 'Permission denied')
+        self.assertNotIn('chmod g+rx', failed['instruction'])
         self.assertTrue(success['ok'])
         self.assertEqual(success['delivered'], ['/home/user/final.hwpx'])
         self.assertEqual(len(bridge.file_cards), 1)

@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.30.3
+version: 1.30.4
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -9156,12 +9156,20 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         if errors:
             await self.emit({"type": "status", "data": {
                 "description": "일부 최종 파일을 표시하지 못했습니다. 다운로드 완료로 처리하지 마세요.", "done": True}})
+        has_not_found = any(e.get("code") == "file_not_found" for e in errors)
         return json.dumps({"ok": not errors, "delivered": delivered, "errors": errors,
                            "instruction": (
                                "Delivery failed for the paths in errors. Inspect tool_result and its resolved path/exists/error. "
                                "Check the exact absolute output path with Terminal and confirm background generation has finished. "
-                               "Do not recreate or modify the file merely to retry delivery. Retry only a verified corrected path "
-                               "or after the producing process finishes. Do not claim missing files were created or validated."
+                               + (
+                                   "If Terminal confirms the file exists at that path, display_file may be blocked by 0700 parent-directory "
+                                   "permissions (such as ~/.openwebui-workspaces/task-* or a mkdtemp folder) in multi-user Open Terminal; "
+                                   "grant group traverse/read access (chmod g+rx on those parent directories under your home and chmod g+r on the file) "
+                                   "or copy the final file to a group-readable directory under your home, then retry deliver_terminal_files. "
+                                   if has_not_found else ""
+                               )
+                               + "Do not recreate or modify the document content merely to retry delivery. Retry only a verified corrected path "
+                               "after fixing path/permissions or after the producing process finishes. Do not claim missing files were created or validated."
                                if errors else
                                "Cards are rendered by the application. Do not call display_file again for the same delivery.")}, ensure_ascii=False)
 

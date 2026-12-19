@@ -82,3 +82,30 @@ class SharedHarnessTests(unittest.TestCase):
             (home/'.openwebui-workspaces').symlink_to(Path(tmp))
             with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(home), pw_name='test')):
                 with self.assertRaises(ValueError): h.workspace()
+
+    def test_workspace_preserves_home_group_permissions_and_repairs_0700_base(self):
+        import os
+        import stat
+        with tempfile.TemporaryDirectory() as tmp:
+            # Multi-user Open Terminal home style (group rwx, other 0) with pre-existing 0700 base
+            group_home = Path(tmp)/'u1234'
+            group_home.mkdir()
+            os.chmod(group_home, 0o770)
+            legacy_base = group_home/'.openwebui-workspaces'
+            legacy_base.mkdir(mode=0o700)
+            os.chmod(legacy_base, 0o700)
+            with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(group_home), pw_name='u1234')):
+                ws = Path(h.workspace()['path'])
+            base_mode = stat.S_IMODE(legacy_base.stat().st_mode)
+            ws_mode = stat.S_IMODE(ws.stat().st_mode)
+            self.assertEqual(base_mode & 0o077, 0o070)
+            self.assertEqual(ws_mode & 0o077, 0o070)
+
+            # Private 0700 home stays strictly 0700
+            private_home = Path(tmp)/'private'
+            private_home.mkdir()
+            os.chmod(private_home, 0o700)
+            with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(private_home), pw_name='private')):
+                pws = Path(h.workspace()['path'])
+            self.assertEqual(stat.S_IMODE((private_home/'.openwebui-workspaces').stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(pws.stat().st_mode), 0o700)

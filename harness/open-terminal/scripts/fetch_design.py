@@ -2,8 +2,10 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import tempfile
 
@@ -14,6 +16,9 @@ def fetch(slug, output_dir, runner=subprocess.run):
     parent = Path(output_dir).resolve()
     parent.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix='design-', dir=parent)).resolve()
+    parent_group_bits = stat.S_IMODE(parent.stat().st_mode) & 0o2070
+    if parent_group_bits:
+        os.chmod(root, 0o700 | parent_group_bits)
     # File-backed logs avoid keeping unbounded npm output in memory.
     log = root / 'download.log'
     with log.open('w+', encoding='utf-8') as stream:

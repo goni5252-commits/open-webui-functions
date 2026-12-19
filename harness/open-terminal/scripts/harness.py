@@ -89,16 +89,35 @@ def catalog(core=CORE, site_root=None):
 
 def workspace():
     import pwd
+    import stat
     # Resolve the OS account, not a request-supplied user id or untrusted HOME.
     account = pwd.getpwuid(os.geteuid())
     home = Path(account.pw_dir).resolve()
+    home_mode = stat.S_IMODE(home.stat().st_mode)
+    # Match home's group/setgid bits (e.g. 0o2770 in Open Terminal multi-user mode)
+    # so the Open Terminal file API can stat/read deliverables, while keeping other=0.
+    dir_mode = 0o700 | (home_mode & 0o2070)
     base = home / '.openwebui-workspaces'
     if base.is_symlink():
         raise ValueError('Workspace base must not be a symlink')
-    base.mkdir(mode=0o700, exist_ok=True)
-    if base.stat().st_uid != os.geteuid():
+    base.mkdir(mode=dir_mode, exist_ok=True)
+    base_stat = base.stat()
+    if base_stat.st_uid != os.geteuid():
         raise ValueError('Workspace base must be owned by the current account')
+    group_bits = dir_mode & 0o0070
+    if group_bits:
+        cur_base_mode = stat.S_IMODE(base_stat.st_mode)
+        in_group = base_stat.st_gid == os.getegid() or base_stat.st_gid in os.getgroups()
+        need_base_chmod = (
+            (cur_base_mode & group_bits) != group_bits
+            if in_group
+            else (cur_base_mode & 0o0050) != (dir_mode & 0o0050)
+        )
+        if need_base_chmod:
+            os.chmod(base, (cur_base_mode & 0o2770) | dir_mode)
     path = Path(tempfile.mkdtemp(prefix='task-', dir=base))
+    if dir_mode != 0o700:
+        os.chmod(path, dir_mode)
     return {'path': str(path), 'execution_user': account.pw_name,
             'execution_uid': os.geteuid(), 'note': 'Uses the actual Terminal account; this is not user isolation.'}
 
