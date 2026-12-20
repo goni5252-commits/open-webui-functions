@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.14.0
-version: 1.11.3
+version: 1.11.4
 license: MIT
 """
 
@@ -6141,8 +6141,12 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             return None
 
     @staticmethod
-    def _prepare_html_embed(data: bytes) -> str | None:
-        """Prepare a standalone HTML deliverable for OpenWebUI FullHeightIframe auto-resizing."""
+    def _prepare_html_embed(data: bytes, filename: str = "chart.html") -> str | None:
+        """Prepare a standalone HTML deliverable for OpenWebUI FullHeightIframe auto-resizing with a direct download bar."""
+        import base64
+        import gzip
+        import html as _html
+
         if not data or len(data) > 6_000_000:
             return None
         try:
@@ -6152,15 +6156,69 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         stripped = doc.strip()
         if not stripped or not re.search(r"<(?:!doctype\s+html|html|body|svg|div|canvas)\b", stripped, re.I):
             return None
+        dl_name = (filename or "chart.html").replace("/", "_").replace("\\", "_").strip() or "chart.html"
+        safe_name = _html.escape(dl_name, quote=True)
+        gz_b64 = ""
+        try:
+            comp = base64.b64encode(gzip.compress(data, compresslevel=6)).decode("ascii")
+            if len(doc) + len(comp) <= 8_000_000:
+                gz_b64 = comp
+        except Exception:
+            gz_b64 = ""
+        fn_js = json.dumps(dl_name, ensure_ascii=False).replace("</", "<\\/")
+        gz_js = json.dumps(gz_b64)
         style_tag = (
             "<style data-owui-autoheight>"
             "html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-y:hidden!important}"
+            "body{flex-direction:column!important}"
+            "[data-owui-dlbar]{display:flex!important;align-items:center!important;justify-content:space-between!important;"
+            "gap:8px!important;width:100%!important;grid-column:1/-1!important;padding:7px 12px!important;margin:0 0 8px 0!important;"
+            "background:#f8fafc!important;border:1px solid #e2e8f0!important;border-radius:10px!important;"
+            "font:500 12px/1.3 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans KR',sans-serif!important;"
+            "color:#334155!important;box-sizing:border-box!important}"
+            "[data-owui-dlbar] [data-owui-dlname]{overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;min-width:0!important}"
+            "[data-owui-dlbar] [data-owui-dlbtn]{display:inline-flex!important;align-items:center!important;gap:5px!important;"
+            "padding:4px 10px!important;border-radius:7px!important;background:#2563eb!important;color:#ffffff!important;"
+            "text-decoration:none!important;font-weight:600!important;font-size:12px!important;white-space:nowrap!important;"
+            "cursor:pointer!important;flex-shrink:0!important}"
+            "[data-owui-dlbar] [data-owui-dlbtn]:hover{background:#1d4ed8!important}"
             "</style>"
+        )
+        dl_bar = (
+            '<div data-owui-dlbar>'
+            f'<span data-owui-dlname title="{safe_name}">{safe_name}</span>'
+            f'<a data-owui-dlbtn href="#" download="{safe_name}">&#11015; HTML 다운로드</a>'
+            '</div>'
         )
         script_tag = (
             "<script data-owui-autoheight>"
             "(function(){"
-            "var last=0,raf=0;"
+            f"var fn={fn_js},gz={gz_js},last=0,raf=0,readyUrl='';"
+            "function mkCloneUrl(){"
+            "var cl=document.documentElement.cloneNode(true);"
+            "cl.querySelectorAll('[data-owui-autoheight],[data-owui-dlbar]').forEach(function(n){n.remove();});"
+            "return URL.createObjectURL(new Blob(['<!doctype html>\\n'+cl.outerHTML],{type:'text/html;charset=utf-8'}));"
+            "}"
+            "function wireDl(){"
+            "var a=document.querySelector('[data-owui-dlbtn]');if(!a)return;"
+            "if(gz&&typeof DecompressionStream!=='undefined'){"
+            "try{"
+            "var bin=atob(gz),u8=new Uint8Array(bin.length);"
+            "for(var i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);"
+            "var ds=new DecompressionStream('gzip');"
+            "var w=ds.writable.getWriter();w.write(u8);w.close();"
+            "new Response(ds.readable).arrayBuffer().then(function(ab){"
+            "readyUrl=URL.createObjectURL(new Blob([ab],{type:'text/html;charset=utf-8'}));"
+            "a.href=readyUrl;a.setAttribute('download',fn);"
+            "}).catch(function(){});"
+            "}catch(e){}"
+            "}"
+            "a.addEventListener('click',function(ev){"
+            "if(readyUrl){a.href=readyUrl;return;}"
+            "ev.preventDefault();"
+            "try{var u=mkCloneUrl(),t=document.createElement('a');t.href=u;t.download=fn;document.body.appendChild(t);t.click();t.remove();setTimeout(function(){URL.revokeObjectURL(u);},4000);}catch(e){}"
+            "});"
+            "}"
             "function measure(){"
             "var b=document.body;if(!b)return;"
             "var cs=getComputedStyle(b),pb=parseFloat(cs.paddingBottom)||0;"
@@ -6184,7 +6242,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             "document.addEventListener('click',function(){setTimeout(sched,60);},true);"
             "if(typeof ResizeObserver!=='undefined'){try{new ResizeObserver(sched).observe(document.body||document.documentElement);}catch(e){}}"
             "if(document.fonts&&document.fonts.ready){document.fonts.ready.then(sched).catch(function(){});}"
-            "if(document.readyState!=='loading')sched();else document.addEventListener('DOMContentLoaded',sched);"
+            "if(document.readyState!=='loading'){wireDl();sched();}else document.addEventListener('DOMContentLoaded',function(){wireDl();sched();});"
             "})();"
             "</script>"
         )
@@ -6193,6 +6251,10 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             out = re.sub(r"</head>", lambda _: style_tag + "</head>", out, count=1, flags=re.I)
         else:
             out = style_tag + out
+        if re.search(r"<body\b[^>]*>", out, re.I):
+            out = re.sub(r"(<body\b[^>]*>)", lambda m: m.group(1) + dl_bar, out, count=1, flags=re.I)
+        else:
+            out = dl_bar + out
         if re.search(r"</body>", out, re.I):
             out = re.sub(r"</body>", lambda _: script_tag + "</body>", out, count=1, flags=re.I)
         else:
@@ -6240,7 +6302,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             except Exception as exc:
                 logging.getLogger(__name__).warning("HWPX preview generation skipped (%s)", type(exc).__name__)
         elif low_name.endswith((".html", ".htm")):
-            embed_html = self._prepare_html_embed(data)
+            embed_html = self._prepare_html_embed(data, filename)
         return stored_file, preview_file, embed_html
 
     def needs_delivery(self):
@@ -6305,7 +6367,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                                "Check the exact absolute output path with Terminal and confirm background generation has finished. "
                                + (
                                    "If Terminal confirms the file exists at that path, display_file may be blocked by 0700 parent-directory "
-                                   "permissions (such as ~/.openwebui-workspaces/task-* or a mkdtemp folder) in multi-user Open Terminal; "
+                                   "permissions (such as ~/workspaces/task-*, ~/.openwebui-workspaces/task-* or a mkdtemp folder) in multi-user Open Terminal; "
                                    "grant group traverse/read access (chmod g+rx on those parent directories under your home and chmod g+r on the file) "
                                    "or copy the final file to a group-readable directory under your home, then retry deliver_terminal_files. "
                                    if has_not_found else ""

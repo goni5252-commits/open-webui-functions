@@ -97,7 +97,8 @@ def workspace():
     # Match home's group/setgid bits (e.g. 0o2770 in Open Terminal multi-user mode)
     # so the Open Terminal file API can stat/read deliverables, while keeping other=0.
     dir_mode = 0o700 | (home_mode & 0o2070)
-    base = home / '.openwebui-workspaces'
+    # Use a non-dot folder so OpenWebUI's FileNav sidebar displays and allows browsing task outputs.
+    base = home / 'workspaces'
     if base.is_symlink():
         raise ValueError('Workspace base must not be a symlink')
     base.mkdir(mode=dir_mode, exist_ok=True)

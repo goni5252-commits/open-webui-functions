@@ -6,7 +6,7 @@
 |---|---|---|
 | core | /opt/openwebui-harness | 공개 공통 패키지. 운영 중 읽기 전용 |
 | site | /opt/openwebui-site | 학교 내부 지침/스킬/양식. 공개 저장소에 업로드하지 않음. 읽기 전용 |
-| workspace | 현재 OS 계정 홈/.openwebui-workspaces/task-* | 사용자 실행 계정이 작업별로 생성. 입력 복사본·중간 파일·결과 |
+| workspace | 현재 OS 계정 홈/workspaces/task-* | 사용자 실행 계정이 작업별로 생성. 입력 복사본·중간 파일·결과 |
 
 AGENTS.md는 공통 실행 규칙, catalog.json은 기능 요약/경로, SKILL.md는 기능별 절차입니다.
 원본 스킬 내 scripts/references/assets는 해당 스킬 폴더에 함께 보관합니다.

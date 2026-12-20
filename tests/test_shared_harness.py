@@ -79,7 +79,7 @@ class SharedHarnessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)/'home'
             home.mkdir()
-            (home/'.openwebui-workspaces').symlink_to(Path(tmp))
+            (home/'workspaces').symlink_to(Path(tmp))
             with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(home), pw_name='test')):
                 with self.assertRaises(ValueError): h.workspace()
 
@@ -91,7 +91,7 @@ class SharedHarnessTests(unittest.TestCase):
             group_home = Path(tmp)/'u1234'
             group_home.mkdir()
             os.chmod(group_home, 0o770)
-            legacy_base = group_home/'.openwebui-workspaces'
+            legacy_base = group_home/'workspaces'
             legacy_base.mkdir(mode=0o700)
             os.chmod(legacy_base, 0o700)
             with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(group_home), pw_name='u1234')):
@@ -107,5 +107,5 @@ class SharedHarnessTests(unittest.TestCase):
             os.chmod(private_home, 0o700)
             with patch('pwd.getpwuid', return_value=SimpleNamespace(pw_dir=str(private_home), pw_name='private')):
                 pws = Path(h.workspace()['path'])
-            self.assertEqual(stat.S_IMODE((private_home/'.openwebui-workspaces').stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE((private_home/'workspaces').stat().st_mode), 0o700)
             self.assertEqual(stat.S_IMODE(pws.stat().st_mode), 0o700)

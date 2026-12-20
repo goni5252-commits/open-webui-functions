@@ -326,6 +326,8 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(embeds, list)
         self.assertEqual(len(embeds), 1)
         self.assertIn('data-owui-autoheight', embeds[0])
+        self.assertIn('data-owui-dlbar', embeds[0])
+        self.assertIn('download="chart.html"', embeds[0])
         self.assertIn("type:'iframe:height'", embeds[0])
         self.assertIn('<div id="chart">ZTD</div>', embeds[0])
 
