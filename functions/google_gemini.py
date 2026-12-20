@@ -4,7 +4,7 @@ author: owndev and olivier-lacroix. editied by goni5252
 author_url: https://github.com/owndev/
 project_url: https://github.com/owndev/Open-WebUI-Functions
 funding_url: https://github.com/sponsors/owndev
-version: 1.32.5
+version: 1.32.6
 required_open_webui_version: 0.14.0
 requirements: google-genai==3.3.0
 license: Apache License 2.0
@@ -7695,6 +7695,7 @@ class _TerminalBridge:
         self.text = ""
         self.usage = None
         self.file_cards = {}
+        self.download_links = {}
         self.displayed_calls = set()
         self.terminal_work = False
         self.delivery_attempted = False
@@ -8110,10 +8111,69 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         except Exception:
             return None
 
+    @staticmethod
+    def _prepare_html_embed(data: bytes) -> str | None:
+        """Prepare a standalone HTML deliverable for OpenWebUI FullHeightIframe auto-resizing without altering layout."""
+        if not data or len(data) > 6_000_000:
+            return None
+        try:
+            doc = data.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            return None
+        stripped = doc.strip()
+        if not stripped or not re.search(r"<(?:!doctype\s+html|html|body|svg|div|canvas)\b", stripped, re.I):
+            return None
+        style_tag = (
+            "<style data-owui-autoheight>"
+            "html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow-y:hidden!important}"
+            "</style>"
+        )
+        script_tag = (
+            "<script data-owui-autoheight>"
+            "(function(){"
+            "var last=0,raf=0;"
+            "function measure(){"
+            "var b=document.body;if(!b)return;"
+            "var cs=getComputedStyle(b),pb=parseFloat(cs.paddingBottom)||0;"
+            "var maxB=0,els=b.children;"
+            "for(var i=0;i<els.length;i++){"
+            "var el=els[i],tg=el.tagName;"
+            "if(tg==='SCRIPT'||tg==='STYLE'||tg==='LINK'||tg==='META')continue;"
+            "var ecs=getComputedStyle(el);"
+            "if(ecs.position==='fixed'||ecs.position==='absolute')continue;"
+            "var r=el.getBoundingClientRect();"
+            "var mb=parseFloat(ecs.marginBottom)||0;"
+            "if(r.height>0&&r.bottom+mb>maxB)maxB=r.bottom+mb;"
+            "}"
+            "var h=maxB>0?Math.ceil(maxB+pb+12):Math.ceil(b.scrollHeight||0);"
+            "if(h<120)h=120;if(h>4000)h=4000;"
+            "if(Math.abs(h-last)>=2){last=h;try{window.parent.postMessage({type:'iframe:height',height:h},'*');}catch(e){}}"
+            "}"
+            "function sched(){if(raf)return;raf=requestAnimationFrame(function(){raf=0;measure();});}"
+            "window.addEventListener('load',function(){measure();setTimeout(measure,120);setTimeout(measure,450);});"
+            "window.addEventListener('resize',sched);"
+            "document.addEventListener('click',function(){setTimeout(sched,60);},true);"
+            "if(typeof ResizeObserver!=='undefined'){try{new ResizeObserver(sched).observe(document.body||document.documentElement);}catch(e){}}"
+            "if(document.fonts&&document.fonts.ready){document.fonts.ready.then(sched).catch(function(){});}"
+            "if(document.readyState!=='loading')sched();else document.addEventListener('DOMContentLoaded',sched);"
+            "})();"
+            "</script>"
+        )
+        out = doc
+        if re.search(r"</head>", out, re.I):
+            out = re.sub(r"</head>", lambda _: style_tag + "</head>", out, count=1, flags=re.I)
+        else:
+            out = style_tag + out
+        if re.search(r"</body>", out, re.I):
+            out = re.sub(r"</body>", lambda _: script_tag + "</body>", out, count=1, flags=re.I)
+        else:
+            out = out + script_tag
+        return out
+
     async def _store_terminal_output(self, raw, tool, metadata):
         request, user = self.context.get("__request__"), self.context.get("__user__")
         if not request or not user or tool.get("direct"):
-            return None, None  # Legacy/direct clients retain their existing renderer.
+            return None, None, None  # Legacy/direct clients retain their existing renderer.
         reader = _terminal_helper("open_webui.utils.machines", "get_machine_file")
         if reader is None:
             raise RuntimeError("저장형 다운로드에는 OpenWebUI의 인증된 machine 파일 읽기 기능이 필요합니다.")
@@ -8138,7 +8198,9 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             request, user, metadata, data, mime, filename, emitter=self.emit
         )
         preview_file = None
-        if filename.lower().endswith(".hwpx"):
+        embed_html = None
+        low_name = filename.lower()
+        if low_name.endswith(".hwpx"):
             try:
                 html_bytes = await asyncio.to_thread(self._render_hwpx_preview_html, data, filename)
                 if html_bytes:
@@ -8148,7 +8210,9 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                     )
             except Exception as exc:
                 logging.getLogger(__name__).warning("HWPX preview generation skipped (%s)", type(exc).__name__)
-        return stored_file, preview_file
+        elif low_name.endswith((".html", ".htm")):
+            embed_html = self._prepare_html_embed(data)
+        return stored_file, preview_file, embed_html
 
     def needs_delivery(self):
         return self.terminal_work and not self.file_cards and not self.delivery_attempted
@@ -8222,11 +8286,66 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                                if errors else
                                "Cards are rendered by the application. Do not call display_file again for the same delivery.")}, ensure_ascii=False)
 
-    def snapshot(self):
-        return [*self.output, {
+    def _download_footer(self):
+        links = getattr(self, "download_links", None)
+        if not links:
+            return ""
+        lines = ["---", "**파일 다운로드**"]
+        has_visible_nav = False
+        for entry in links.values():
+            name = str(entry.get("name") or "file").replace("[", "(").replace("]", ")")
+            url = str(entry.get("url") or "")
+            if not url:
+                continue
+            dl_url = url + ("&attachment=true" if "?" in url else "?attachment=true")
+            size = int(entry.get("size") or 0)
+            if size >= 1024 * 1024:
+                size_txt = f" *({size / (1024 * 1024):.1f} MB)*"
+            elif size >= 1024:
+                size_txt = f" *({size / 1024:.1f} KB)*"
+            elif size > 0:
+                size_txt = f" *({size} B)*"
+            else:
+                size_txt = ""
+            nav_txt = ""
+            wp = str(entry.get("workspace_path") or "")
+            m_home = re.match(r"^/home/[^/]+/(.+)$", wp)
+            if m_home:
+                rel = m_home.group(1).lstrip("/")
+                parts = [p for p in rel.split("/") if p]
+                if parts and not any(p.startswith(".") for p in parts):
+                    has_visible_nav = True
+                    nav_txt = " · 파일 탐색기: `" + " > ".join(["홈", *parts]) + "`"
+            lines.append(f"- [⬇ {name} 다운로드]({dl_url}){size_txt}{nav_txt}")
+        if len(lines) <= 2:
+            return ""
+        hint = "*링크를 클릭하면 원본 파일이 브라우저로 바로 저장됩니다."
+        if has_visible_nav:
+            hint += " 오른쪽 파일 탐색기(`홈 > workspaces`)에서도 직접 열어 내려받을 수 있습니다."
+        hint += "*"
+        lines.append(hint)
+        return "\n".join(lines)
+
+    def snapshot(self, *, include_large_embeds: bool = True, include_downloads: bool = True):
+        items = self.output
+        if not include_large_embeds:
+            trimmed = []
+            for item in items:
+                embs = item.get("embeds")
+                if embs and sum(len(e) for e in embs if isinstance(e, str)) > 200_000:
+                    trimmed.append({k: v for k, v in item.items() if k != "embeds"})
+                else:
+                    trimmed.append(item)
+            items = trimmed
+        body_text = self.text
+        if include_downloads:
+            footer = self._download_footer()
+            if footer and "/content?attachment=true" not in body_text:
+                body_text = (body_text.rstrip() + "\n\n" + footer) if body_text.strip() else footer
+        return [*items, {
             "type": "message", "id": "terminal-bridge-text", "role": "assistant",
             "status": "completed",
-            "content": [{"type": "output_text", "text": self.text}],
+            "content": [{"type": "output_text", "text": body_text}],
         }]
 
     def final_response(self, result, body):
@@ -8239,15 +8358,17 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         if isinstance(result, str) and result:
             self.text = result
         usage = {"usage": self.usage} if self.usage else {}
+        snap = self.snapshot(include_large_embeds=True, include_downloads=True)
         if body.get("stream", False):
             return {"type": "response.completed", "response": {
-                "object": "response", "status": "completed", "output": self.snapshot(),
+                "object": "response", "status": "completed", "output": snap,
                 **usage,
             }}
+        final_text = snap[-1]["content"][0]["text"]
         return {"object": "chat.completion", "model": body.get("model"),
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": self.text},
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": final_text},
                          "finish_reason": "stop"}],
-            "output": self.snapshot(), **usage,
+            "output": snap, **usage,
         }
 
     async def emit(self, event):
@@ -8262,7 +8383,9 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             if self.output:
                 # output replaces message.content in OWUI; always include the text.
                 # Empty final completion content must not erase the streamed answer.
-                output = self.snapshot()
+                # Defer large HTML embeds (>200 KB) and download footer until completion.
+                is_done = bool(data.get("done"))
+                output = self.snapshot(include_large_embeds=is_done, include_downloads=is_done)
                 event = {**event, "type": "chat:completion",
                          "data": {**data, "output": output}}
         if self.emitter:
@@ -8430,13 +8553,15 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                         **({"page": args["page"]} if args.get("page") else {}),
                     }
         stored_file = None
+        embed_html = None
         if structured is not None and terminal_tool and name == "display_file" and not failed:
             try:
-                stored_file, preview_file = await self._store_terminal_output(structured, tool, metadata)
+                stored_file, preview_file, embed_html = await self._store_terminal_output(structured, tool, metadata)
                 if stored_file:
                     workspace_path = raw.get("full_path") or raw.get("path") or args.get("path")
                     card_file = preview_file or stored_file
-                    structured = {"type": "file", "source": "open_webui", **card_file,
+                    structured = {"source": "open_webui", **card_file,
+                                  "type": "embed" if embed_html else "file",
                                   "exists": True, "download_verified": True,
                                   "path": card_file["url"],
                                   **({"workspace_path": workspace_path} if workspace_path else {}),
@@ -8469,6 +8594,7 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         if terminal_tool and name == "read_file":
             # Terminal read_file is internal model inspection, not user-facing file delivery.
             files = []
+        is_stored_image = False
         if stored_file:
             is_stored_image = (
                 stored_file.get("type") == "image"
@@ -8477,6 +8603,8 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
             # Stored images are already attached to message.files and rendered once by ResponseMessage.svelte;
             # repeating them in function_call_output.files makes ToolCallDisplay.svelte render a duplicate <Image>.
             files = [] if is_stored_image else [stored_file]
+        if embed_html:
+            embeds = [embed_html]
         if name == "display_file":
             logging.getLogger(__name__).info(
                 "File display diagnostics: terminal=%s raw_type=%s failed=%s structured=%s files=%d embeds=%d exists=%s error_present=%s",
@@ -8496,6 +8624,15 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
                 if selector and path:
                     card_key = (str(selector), posixpath.normpath(path))
                     self.displayed_calls.add(call["call_id"])
+            if stored_file and not is_stored_image and not failed:
+                dl_key = card_key or stored_file.get("id") or stored_file.get("url")
+                if dl_key:
+                    self.download_links[dl_key] = {
+                        "name": stored_file.get("name") or "file",
+                        "url": stored_file.get("url") or "",
+                        "size": stored_file.get("size") or 0,
+                        "workspace_path": structured.get("workspace_path") if isinstance(structured, dict) else "",
+                    }
             pair = [
                 {"type": "function_call", "id": call.get("id", call["call_id"]),
                  "call_id": call["call_id"], "name": name, "arguments": call["arguments"], "status": "completed"},
