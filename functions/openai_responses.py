@@ -5,7 +5,7 @@ author: originally written by jrkropp, editted by woogon kim
 git_url: https://github.com/jrkropp/open-webui-developer-toolkit/blob/main/functions/pipes/openai_responses_manifold/openai_responses_manifold.py
 description: OpenAI Responses 기반 대화, 자동 모델 선택, 이미지·PDF·OCR 및 Terminal 문서 제작을 지원합니다.
 required_open_webui_version: 0.14.0
-version: 1.11.6
+version: 1.11.7
 license: MIT
 """
 
@@ -6223,13 +6223,20 @@ For ordinary Terminal inspection with no requested output file, do not deliver f
         if not data:
             raise ValueError("최종 파일이 비어 있습니다.")
         filename = posixpath.basename(path)
-        mime = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+        low_name = filename.lower()
+        # Store standalone HTML deliverables as application/octet-stream so reverse proxies
+        # (Cloudflare Rocket Loader, etc.) and local HTTPS filters (Unicorn Pro, AdGuard) do not
+        # rewrite or inject scripts into downloaded HTML files served via ?attachment=true.
+        mime = (
+            "application/octet-stream"
+            if low_name.endswith((".html", ".htm"))
+            else (mimetypes.guess_type(filename)[0] or "application/octet-stream")
+        )
         stored_file = await _ConversationImages.store_file(
             request, user, metadata, data, mime, filename, emitter=self.emit
         )
         preview_file = None
         embed_html = None
-        low_name = filename.lower()
         if low_name.endswith(".hwpx"):
             try:
                 html_bytes = await asyncio.to_thread(self._render_hwpx_preview_html, data, filename)

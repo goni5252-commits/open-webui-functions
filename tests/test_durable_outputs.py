@@ -320,6 +320,9 @@ class DurableOutputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(card['path'], '/api/v1/files/html-1/content')
         self.assertIn('c-html', bridge.displayed_calls)
         self.assertEqual(store.call_args.args[3], html_bytes)
+        # Standalone HTML is stored as application/octet-stream so Cloudflare Rocket Loader / HTTPS filters
+        # never rewrite or inject scripts into ?attachment=true downloads.
+        self.assertEqual(store.call_args.args[4], 'application/octet-stream')
         embeds = bridge.output[1].get('embeds')
         self.assertEqual(len(embeds), 1)
         self.assertIn('data-owui-autoheight', embeds[0])
