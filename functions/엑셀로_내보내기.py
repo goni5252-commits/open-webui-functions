@@ -3,7 +3,7 @@ title: Export to Excel
 author: Fu-Jie
 author_url: https://github.com/Fu-Jie/openwebui-extensions
 funding_url: https://github.com/open-webui
-version: 0.4.1
+version: 0.4.2
 required_open_webui_version: 0.11.4
 requirements: pandas,xlsxwriter
 openwebui_id: 244b8f9d-7459-47d6-84d3-c7ae8e3ec710
@@ -158,9 +158,11 @@ class Action:
             ):
                 raise ValueError("파일을 연결할 대화의 쓰기 권한이 없습니다.")
         upload = UploadFile(file=io.BytesIO(raw), filename=filename, headers=Headers({"content-type": mime}))
+        background = BackgroundTasks()
         async with get_async_db_context() as db:
             uploaded = await upload_file(
-                request=request, background_tasks=BackgroundTasks(), file=upload,
+                request=request, background_tasks=background, file=upload,
+                metadata={"source": "action_export", "mime_type": mime},
                 user=user_obj, process=False, process_in_background=False, db=db,
             )
         file_id = uploaded.get("id") if isinstance(uploaded, dict) else getattr(uploaded, "id", None)
@@ -173,11 +175,13 @@ class Action:
         }
         if link_chat:
             linked = await _call_db(_Chats.insert_chat_files, chat_id, message_id, [file_id], user_obj.id)
-            if not linked:
+            if linked is None:
                 raise ValueError("생성한 파일의 대화 공유 권한 연결에 실패했습니다.")
-            await _call_db(_Chats.add_message_files_by_id_and_message_id, chat_id, message_id, [item])
+            saved = await _call_db(_Chats.add_message_files_by_id_and_message_id, chat_id, message_id, [item])
             if emitter:
-                await emitter({"type": "chat:message:files", "data": {"files": [item]}})
+                await emitter({"type": "chat:message:files", "data": {"files": saved if saved else [item]}})
+        if callable(background):
+            await background()
         if emitter:
             dl_url = f"/api/v1/files/{file_id}/content?attachment=true"
             dl_js = (
@@ -269,6 +273,9 @@ class Action:
         except asyncio.TimeoutError:
             message = "브라우저 응답 시간이 초과되었습니다. 연결을 확인한 뒤 다시 실행해 주세요."
         except Exception as exc:
+            if not isinstance(exc, ValueError):
+                import logging
+                logging.getLogger(__name__).exception("Excel export failed")
             message = str(exc) if isinstance(exc, ValueError) else "엑셀 생성에 실패했습니다. 표의 크기와 설정을 확인해 주세요."
         await self._emit_status(emitter, message, True)
         await self._emit_notification(emitter, message, "error")

@@ -3,7 +3,7 @@ title: HWPX 내보내기 (한글 문서)
 author: Claude
 author_url: https://github.com/anthropics
 funding_url: https://github.com/anthropics
-version: 3.4.1
+version: 3.4.2
 license: MIT
 icon_url: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIxLjc1IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPgogIDxwYXRoIGQ9Ik0xNCAySDZhMiAyIDAgMCAwLTIgMnYxNmEyIDIgMCAwIDAgMiAyaDEyYTIgMiAwIDAgMCAyLTJWOHoiLz4KICA8cG9seWxpbmUgcG9pbnRzPSIxNCAyIDE0IDggMjAgOCIvPgogIDxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjIiIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPGxpbmUgeDE9IjkiIHkxPSI5IiB4Mj0iMTUiIHkyPSI5IiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxsaW5lIHgxPSI5IiB5MT0iMTYuNSIgeDI9IjE1IiB5Mj0iMTYuNSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPC9zdmc+
 description: 대화 내용을 한글(HWPX) 문서로 내보내기합니다. 이미지 첨부, 인라인 서식(볼드/이탤릭/코드/링크), LaTeX 수식, 코드블록·인용·목록, 표 포함, Thinking 블록 제거.
@@ -1248,9 +1248,11 @@ class Action:
             ):
                 raise ValueError("파일을 연결할 대화의 쓰기 권한이 없습니다.")
         upload = UploadFile(file=io.BytesIO(raw), filename=filename, headers=Headers({"content-type": mime}))
+        background = BackgroundTasks()
         async with get_async_db_context() as db:
             uploaded = await upload_file(
-                request=request, background_tasks=BackgroundTasks(), file=upload,
+                request=request, background_tasks=background, file=upload,
+                metadata={"source": "action_export", "mime_type": mime},
                 user=user_obj, process=False, process_in_background=False, db=db,
             )
         file_id = uploaded.get("id") if isinstance(uploaded, dict) else getattr(uploaded, "id", None)
@@ -1263,11 +1265,13 @@ class Action:
         }
         if link_chat:
             linked = await _call_db(_Chats.insert_chat_files, chat_id, message_id, [file_id], user_obj.id)
-            if not linked:
+            if linked is None:
                 raise ValueError("생성한 파일의 대화 공유 권한 연결에 실패했습니다.")
-            await _call_db(_Chats.add_message_files_by_id_and_message_id, chat_id, message_id, [item])
+            saved = await _call_db(_Chats.add_message_files_by_id_and_message_id, chat_id, message_id, [item])
             if emitter:
-                await emitter({"type": "chat:message:files", "data": {"files": [item]}})
+                await emitter({"type": "chat:message:files", "data": {"files": saved if saved else [item]}})
+        if callable(background):
+            await background()
         if emitter:
             dl_url = f"/api/v1/files/{file_id}/content?attachment=true"
             dl_js = (
