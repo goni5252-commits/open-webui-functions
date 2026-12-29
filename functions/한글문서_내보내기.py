@@ -3,7 +3,7 @@ title: HWPX 내보내기 (한글 문서)
 author: Claude
 author_url: https://github.com/anthropics
 funding_url: https://github.com/anthropics
-version: 3.4.3
+version: 3.4.4
 license: MIT
 icon_url: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIxLjc1IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPgogIDxwYXRoIGQ9Ik0xNCAySDZhMiAyIDAgMCAwLTIgMnYxNmEyIDIgMCAwIDAgMiAyaDEyYTIgMiAwIDAgMCAyLTJWOHoiLz4KICA8cG9seWxpbmUgcG9pbnRzPSIxNCAyIDE0IDggMjAgOCIvPgogIDxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjIiIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPGxpbmUgeDE9IjkiIHkxPSI5IiB4Mj0iMTUiIHkyPSI5IiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxsaW5lIHgxPSI5IiB5MT0iMTYuNSIgeDI9IjE1IiB5Mj0iMTYuNSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPC9zdmc+
 description: 대화 내용을 한글(HWPX) 문서로 내보내기합니다. 이미지 첨부, 인라인 서식(볼드/이탤릭/코드/링크), LaTeX 수식, 코드블록·인용·목록, 표 포함, Thinking 블록 제거.
@@ -1224,6 +1224,56 @@ class Action:
             setattr(worker.valves, key, value)
         return await worker._export(body, user, __event_emitter__, __event_call__, __metadata__, __request__)
 
+    @staticmethod
+    def _build_download_embed(raw: bytes, mime: str, filename: str, abs_dl_url: str = "") -> str:
+        import html as _html
+        import time
+
+        safe_name = _html.escape(filename, quote=True)
+        size = len(raw)
+        size_txt = f"{size / (1024 * 1024):.1f} MB" if size >= 1024 * 1024 else f"{max(size / 1024, 0.1):.1f} KB"
+        use_blob = len(raw) <= 8 * 1024 * 1024
+        b64 = base64.b64encode(raw).decode("ascii") if use_blob else ""
+        expires_ms = int(time.time() * 1000) + 20_000
+        cfg = json.dumps(
+            {"data": b64, "mime": mime, "filename": filename, "url": abs_dl_url, "expires": expires_ms},
+            ensure_ascii=False,
+        ).replace("</", "<\\/")
+        return (
+            "<!doctype html><html lang='ko'><head><meta charset='utf-8'/>"
+            "<style>"
+            "*{box-sizing:border-box}html,body{margin:0;padding:0;background:transparent;overflow:hidden;"
+            "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Noto Sans KR',sans-serif}"
+            ".card{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;"
+            "border-radius:12px;border:1px solid #cbd5e1;background:#f8fafc;color:#0f172a}"
+            ".meta{min-width:0;display:flex;flex-direction:column;gap:2px}"
+            ".name{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}"
+            ".sub{font-size:11.5px;color:#475569}"
+            ".btn{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;"
+            "background:#2563eb;color:#fff;text-decoration:none;font-size:12.5px;font-weight:600;"
+            "white-space:nowrap;flex-shrink:0;cursor:pointer}"
+            ".btn:hover{background:#1d4ed8}"
+            "@media(prefers-color-scheme:dark){"
+            ".card{background:#1e293b;border-color:#334155;color:#f1f5f9}.sub{color:#94a3b8}}"
+            "</style></head><body>"
+            f"<div class='card'><div class='meta'><div class='name' title='{safe_name}'>{safe_name}</div>"
+            f"<div class='sub' id='st'>{size_txt} · 자동 다운로드를 시작합니다…</div></div>"
+            f"<a class='btn' id='dl' href='#' download='{safe_name}'>&#11015; 다운로드</a></div>"
+            f"<script>(function(){{var c={cfg},a=document.getElementById('dl'),s=document.getElementById('st');"
+            "function fit(){var h=Math.ceil((document.body.scrollHeight||64)+4);try{window.parent.postMessage({type:'iframe:height',height:h},'*');}catch(e){}}"
+            "if(c.data){try{var bin=atob(c.data),u8=new Uint8Array(bin.length);"
+            "for(var i=0;i<bin.length;i++)u8[i]=bin.charCodeAt(i);"
+            "var u=URL.createObjectURL(new Blob([u8],{type:c.mime}));a.href=u;a.download=c.filename;"
+            "if(Date.now()<c.expires){a.click();s.textContent=s.textContent.replace('자동 다운로드를 시작합니다…','자동 다운로드 요청됨 · 안 받아지면 버튼을 클릭하세요');}"
+            "else{s.textContent=s.textContent.replace('자동 다운로드를 시작합니다…','버튼을 클릭해 내려받으세요');}"
+            "}catch(e){s.textContent='다운로드 준비 오류 · 상단 첨부 파일을 이용해 주세요';}}"
+            "else if(c.url){a.href=c.url;a.target='_blank';a.rel='noopener';"
+            "if(Date.now()<c.expires){a.click();}"
+            "s.textContent=s.textContent.replace('자동 다운로드를 시작합니다…','버튼을 클릭해 내려받으세요');}"
+            "fit();window.addEventListener('load',fit);window.addEventListener('resize',fit);"
+            "})();</script></body></html>"
+        )
+
     async def _store_fallback_file(self, request, user_id, chat_id, message_id, raw, mime, filename, emitter):
         if not request or not user_id:
             return None
@@ -1274,32 +1324,10 @@ class Action:
             await background()
         if emitter:
             dl_url = f"/api/v1/files/{file_id}/content?attachment=true"
-            if len(raw) <= 8 * 1024 * 1024:
-                payload = json.dumps({"data": base64.b64encode(raw).decode("ascii"), "filename": filename, "mime": mime})
-                dl_js = (
-                    "(() => {"
-                    f"const p = {payload};"
-                    "const bytes = Uint8Array.from(atob(p.data), c => c.charCodeAt(0));"
-                    "const url = URL.createObjectURL(new Blob([bytes], {type: p.mime}));"
-                    "const a = document.createElement('a'); a.href = url; a.download = p.filename;"
-                    "document.body.appendChild(a); a.click();"
-                    "setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 2000);"
-                    "})();"
-                )
-            else:
-                dl_js = (
-                    "(async () => {"
-                    "const headers = (typeof localStorage !== 'undefined' && localStorage.token)"
-                    " ? {Authorization: 'Bearer ' + localStorage.token} : {};"
-                    f"const res = await fetch({json.dumps(dl_url)}, {{credentials: 'include', headers}});"
-                    "if (!res.ok) return;"
-                    "const url = URL.createObjectURL(await res.blob());"
-                    f"const a = document.createElement('a'); a.href = url; a.download = {json.dumps(filename)};"
-                    "document.body.appendChild(a); a.click();"
-                    "setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 2000);"
-                    "})();"
-                )
-            await emitter({"type": "execute", "data": {"code": dl_js}})
+            base = str(getattr(request, "base_url", "") or "").rstrip("/")
+            abs_dl_url = f"{base}{dl_url}" if base.startswith(("http://", "https://")) else ""
+            card_html = self._build_download_embed(raw, mime, filename, abs_dl_url)
+            await emitter({"type": "embeds", "data": {"embeds": [card_html], "replace": True}})
         return item
 
     async def _export(self, body, user, emitter, event_call, metadata, request=None):
