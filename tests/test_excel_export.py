@@ -193,4 +193,56 @@ class ExcelTests(unittest.IsolatedAsyncioTestCase):
         """
         subprocess.run([node,'-e',harness,json.dumps(code)],check=True,capture_output=True)
 
+    async def test_stale_event_call_falls_back_to_durable_file_and_room_download(self):
+        user = SimpleNamespace(id='u', role='user')
+        chat = SimpleNamespace(user_id='u', title='자율 특기사항')
+        chats = SimpleNamespace(
+            get_chat_by_id_and_user_id=AsyncMock(return_value=chat),
+            get_chat_by_id=AsyncMock(return_value=chat),
+            has_chat_access=AsyncMock(return_value=True),
+            insert_chat_files=AsyncMock(return_value=[object()]),
+            add_message_files_by_id_and_message_id=AsyncMock(side_effect=lambda cid, mid, files: files),
+        )
+        upload = AsyncMock(return_value={'id': 'xlsx-saved'})
+        @contextlib.asynccontextmanager
+        async def db():
+            yield object()
+        class Upload:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+        modules = {
+            'fastapi': SimpleNamespace(UploadFile=Upload, BackgroundTasks=lambda: object()),
+            'starlette.datastructures': SimpleNamespace(Headers=lambda v: v),
+            'open_webui.models.users': SimpleNamespace(Users=SimpleNamespace(get_user_by_id=AsyncMock(return_value=user))),
+            'open_webui.models.chats': SimpleNamespace(Chats=chats),
+            'open_webui.routers.files': SimpleNamespace(upload_file=upload),
+            'open_webui.internal.db': SimpleNamespace(get_async_db_context=db),
+        }
+        events = []
+        async def emit(ev):
+            events.append(ev)
+        with patch.dict(sys.modules, modules), patch.object(e, 'Chats', chats), contextlib.redirect_stdout(io.StringIO()):
+            result = await self.a.action(
+                {'chat_id': 'c1', 'id': 'm1', 'messages': [{'id': 'm1', 'content': TABLE}]},
+                {'id': 'u'}, emit, AsyncMock(return_value={'error': 'Client session disconnected.'}), object(),
+            )
+        self.assertIsNone(result)
+        upload.assert_awaited_once()
+        chats.insert_chat_files.assert_awaited_once_with('c1', 'm1', ['xlsx-saved'], 'u')
+        chats.add_message_files_by_id_and_message_id.assert_awaited_once()
+        self.assertTrue(any(ev['type'] == 'chat:message:files' and ev['data']['files'][0]['id'] == 'xlsx-saved' for ev in events))
+        self.assertTrue(any(ev['type'] == 'execute' and '/api/v1/files/xlsx-saved/content?attachment=true' in ev['data']['code'] for ev in events))
+
+        # Unauthorized chat write access blocks fallback upload.
+        chats.get_chat_by_id.return_value = SimpleNamespace(user_id='other', title='남의 대화')
+        chats.has_chat_access.return_value = False
+        upload.reset_mock()
+        with patch.dict(sys.modules, modules), patch.object(e, 'Chats', chats), contextlib.redirect_stdout(io.StringIO()):
+            denied = await self.a.action(
+                {'chat_id': 'c1', 'id': 'm1', 'messages': [{'id': 'm1', 'content': TABLE}]},
+                {'id': 'u'}, AsyncMock(), AsyncMock(return_value={'error': 'Client session disconnected.'}), object(),
+            )
+        self.assertIn('쓰기 권한', denied['error'])
+        upload.assert_not_awaited()
+
 if __name__=='__main__':unittest.main()

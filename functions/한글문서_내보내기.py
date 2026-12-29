@@ -3,7 +3,7 @@ title: HWPX 내보내기 (한글 문서)
 author: Claude
 author_url: https://github.com/anthropics
 funding_url: https://github.com/anthropics
-version: 3.4.0
+version: 3.4.1
 license: MIT
 icon_url: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIxLjc1IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPgogIDxwYXRoIGQ9Ik0xNCAySDZhMiAyIDAgMCAwLTIgMnYxNmEyIDIgMCAwIDAgMiAyaDEyYTIgMiAwIDAgMCAyLTJWOHoiLz4KICA8cG9seWxpbmUgcG9pbnRzPSIxNCAyIDE0IDggMjAgOCIvPgogIDxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjIiIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPGxpbmUgeDE9IjkiIHkxPSI5IiB4Mj0iMTUiIHkyPSI5IiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxsaW5lIHgxPSI5IiB5MT0iMTYuNSIgeDI9IjE1IiB5Mj0iMTYuNSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPC9zdmc+
 description: 대화 내용을 한글(HWPX) 문서로 내보내기합니다. 이미지 첨부, 인라인 서식(볼드/이탤릭/코드/링크), LaTeX 수식, 코드블록·인용·목록, 표 포함, Thinking 블록 제거.
@@ -1222,11 +1222,67 @@ class Action:
         overrides = self.UserValves(**raw) if isinstance(raw, dict) else self.UserValves()
         for key, value in overrides.model_dump(exclude_none=True).items():
             setattr(worker.valves, key, value)
-        return await worker._export(body, user, __event_emitter__, __event_call__, __metadata__)
+        return await worker._export(body, user, __event_emitter__, __event_call__, __metadata__, __request__)
 
-    async def _export(self, body, user, emitter, event_call, metadata):
+    async def _store_fallback_file(self, request, user_id, chat_id, message_id, raw, mime, filename, emitter):
+        if not request or not user_id:
+            return None
         try:
-            if not event_call:
+            from fastapi import UploadFile, BackgroundTasks
+            from starlette.datastructures import Headers
+            from open_webui.models.users import Users as _Users
+            from open_webui.models.chats import Chats as _Chats
+            from open_webui.routers.files import upload_file
+            from open_webui.internal.db import get_async_db_context
+        except ImportError:
+            return None
+        user_obj = await _call_db(_Users.get_user_by_id, user_id)
+        if not user_obj:
+            return None
+        link_chat = bool(chat_id and message_id and not str(chat_id).startswith("local:"))
+        if link_chat:
+            chat = await _call_db(_Chats.get_chat_by_id, chat_id)
+            if not chat or (
+                chat.user_id != user_obj.id
+                and not await _call_db(_Chats.has_chat_access, chat_id, user_obj, permission="write")
+            ):
+                raise ValueError("파일을 연결할 대화의 쓰기 권한이 없습니다.")
+        upload = UploadFile(file=io.BytesIO(raw), filename=filename, headers=Headers({"content-type": mime}))
+        async with get_async_db_context() as db:
+            uploaded = await upload_file(
+                request=request, background_tasks=BackgroundTasks(), file=upload,
+                user=user_obj, process=False, process_in_background=False, db=db,
+            )
+        file_id = uploaded.get("id") if isinstance(uploaded, dict) else getattr(uploaded, "id", None)
+        if not file_id:
+            return None
+        item = {
+            "type": "file", "id": file_id, "name": filename,
+            "url": f"/api/v1/files/{file_id}/content",
+            "content_type": mime, "size": len(raw),
+        }
+        if link_chat:
+            linked = await _call_db(_Chats.insert_chat_files, chat_id, message_id, [file_id], user_obj.id)
+            if not linked:
+                raise ValueError("생성한 파일의 대화 공유 권한 연결에 실패했습니다.")
+            await _call_db(_Chats.add_message_files_by_id_and_message_id, chat_id, message_id, [item])
+            if emitter:
+                await emitter({"type": "chat:message:files", "data": {"files": [item]}})
+        if emitter:
+            dl_url = f"/api/v1/files/{file_id}/content?attachment=true"
+            dl_js = (
+                "const a = document.createElement('a');"
+                f"a.href = {json.dumps(dl_url)}; a.download = {json.dumps(filename)};"
+                "document.body.appendChild(a); a.click();"
+                "setTimeout(() => a.remove(), 1000);"
+            )
+            await emitter({"type": "execute", "data": {"code": dl_js}})
+        return item
+
+    async def _export(self, body, user, emitter, event_call, metadata, request=None):
+        try:
+            uid = user.get("id")
+            if not event_call and not (request and uid):
                 raise ValueError("브라우저 다운로드 연결이 없습니다. 대화 화면에서 다시 실행해 주세요.")
             if self.valves.export_mode not in ("last_assistant", "full_conversation"):
                 raise ValueError("지원하지 않는 내보내기 범위입니다.")
@@ -1236,7 +1292,7 @@ class Action:
             if self.valves.export_mode == "last_assistant":
                 messages = next(([m] for m in reversed(messages) if m.get("role") == "assistant"), [])
             cid = body.get("chat_id") or (metadata or {}).get("chat_id") or (body.get("metadata") or {}).get("chat_id")
-            uid = user.get("id")
+            mid = body.get("id") or (metadata or {}).get("message_id") or (body.get("metadata") or {}).get("message_id")
             chat = None
             if cid and uid and Chats is not None:
                 chat = await _call_db(Chats.get_chat_by_id_and_user_id, id=cid, user_id=uid)
@@ -1276,11 +1332,29 @@ class Action:
                 setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 1000);
                 return {ok: true};
             })()""".replace("ENCODED", json.dumps(encoded)).replace("FILENAME", json.dumps(filename))
-            result = await asyncio.wait_for(
-                event_call({"type": "execute", "data": {"code": js}}),
-                timeout=self.valves.DOWNLOAD_TIMEOUT_SECONDS,
-            )
-            if not isinstance(result, dict) or result.get("error") or result.get("ok") is not True:
+            downloaded = False
+            timed_out = False
+            if event_call:
+                try:
+                    result = await asyncio.wait_for(
+                        event_call({"type": "execute", "data": {"code": js}}),
+                        timeout=self.valves.DOWNLOAD_TIMEOUT_SECONDS,
+                    )
+                    downloaded = isinstance(result, dict) and not result.get("error") and result.get("ok") is True
+                except asyncio.TimeoutError:
+                    timed_out = True
+            if not downloaded:
+                stored_item = await self._store_fallback_file(
+                    request, uid, cid, mid, hwpx, "application/hwp+zip", filename, emitter
+                )
+                if stored_item:
+                    if collector.skipped:
+                        await self._emit_notification(emitter, f"권한·형식·크기 또는 경로 문제로 이미지 {collector.skipped}개를 제외했습니다.", "warning")
+                    await self._emit_status(emitter, f"HWPX 파일({filename})을 저장했습니다. 자동 다운로드가 안 되면 메시지 상단 첨부 파일에서 내려받으세요.", True)
+                    await self._emit_notification(emitter, f"{filename} 저장 및 다운로드 요청 완료", "success")
+                    return None
+                if timed_out:
+                    raise asyncio.TimeoutError()
                 raise ValueError("브라우저가 다운로드 시작을 확인하지 못했습니다. 연결 후 다시 실행해 주세요.")
             if collector.skipped:
                 await self._emit_notification(emitter, f"권한·형식·크기 또는 경로 문제로 이미지 {collector.skipped}개를 제외했습니다.", "warning")

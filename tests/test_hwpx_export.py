@@ -146,5 +146,45 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('error',result)
         stored.get_message_by_id.assert_not_awaited()
 
+    async def test_stale_event_call_falls_back_to_durable_file_and_room_download(self):
+        import contextlib
+        user = SimpleNamespace(id='u', role='user')
+        chat = SimpleNamespace(user_id='u', title='한글 내보내기')
+        chats = SimpleNamespace(
+            get_chat_by_id_and_user_id=AsyncMock(return_value=chat),
+            get_chat_by_id=AsyncMock(return_value=chat),
+            has_chat_access=AsyncMock(return_value=True),
+            insert_chat_files=AsyncMock(return_value=[object()]),
+            add_message_files_by_id_and_message_id=AsyncMock(side_effect=lambda cid, mid, files: files),
+        )
+        upload = AsyncMock(return_value={'id': 'hwpx-saved'})
+        @contextlib.asynccontextmanager
+        async def db():
+            yield object()
+        class Upload:
+            def __init__(self, **kwargs):
+                self.__dict__.update(kwargs)
+        modules = {
+            'fastapi': SimpleNamespace(UploadFile=Upload, BackgroundTasks=lambda: object()),
+            'starlette.datastructures': SimpleNamespace(Headers=lambda v: v),
+            'open_webui.models.users': SimpleNamespace(Users=SimpleNamespace(get_user_by_id=AsyncMock(return_value=user))),
+            'open_webui.models.chats': SimpleNamespace(Chats=chats),
+            'open_webui.routers.files': SimpleNamespace(upload_file=upload),
+            'open_webui.internal.db': SimpleNamespace(get_async_db_context=db),
+        }
+        events = []
+        async def emit(ev):
+            events.append(ev)
+        with patch.dict(sys.modules, modules), patch.object(h, 'Chats', chats):
+            result = await h.Action().action(
+                {'chat_id': 'c1', 'id': 'm1', 'messages': [{'id': 'm1', 'role': 'assistant', 'content': '본문'}]},
+                {'id': 'u'}, emit, AsyncMock(return_value={'error': 'Client session disconnected.'}), None, object(),
+            )
+        self.assertIsNone(result)
+        upload.assert_awaited_once()
+        chats.insert_chat_files.assert_awaited_once_with('c1', 'm1', ['hwpx-saved'], 'u')
+        self.assertTrue(any(ev['type'] == 'chat:message:files' and ev['data']['files'][0]['id'] == 'hwpx-saved' for ev in events))
+        self.assertTrue(any(ev['type'] == 'execute' and '/api/v1/files/hwpx-saved/content?attachment=true' in ev['data']['code'] for ev in events))
+
 if __name__=='__main__':
     unittest.main()

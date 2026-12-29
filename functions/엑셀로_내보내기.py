@@ -3,7 +3,7 @@ title: Export to Excel
 author: Fu-Jie
 author_url: https://github.com/Fu-Jie/openwebui-extensions
 funding_url: https://github.com/open-webui
-version: 0.4.0
+version: 0.4.1
 required_open_webui_version: 0.11.4
 requirements: pandas,xlsxwriter
 openwebui_id: 244b8f9d-7459-47d6-84d3-c7ae8e3ec710
@@ -133,9 +133,66 @@ class Action:
         worker.valves = self.valves.model_copy(deep=True)
         return await worker._export(body, __user__, __event_emitter__, __event_call__, __request__, __metadata__)
 
+    async def _store_fallback_file(self, request, user_id, context, raw, mime, filename, emitter):
+        if not request or not user_id or user_id == "unknown_user":
+            return None
+        try:
+            from fastapi import UploadFile, BackgroundTasks
+            from starlette.datastructures import Headers
+            from open_webui.models.users import Users as _Users
+            from open_webui.models.chats import Chats as _Chats
+            from open_webui.routers.files import upload_file
+            from open_webui.internal.db import get_async_db_context
+        except ImportError:
+            return None
+        user_obj = await _call_db(_Users.get_user_by_id, user_id)
+        if not user_obj:
+            return None
+        chat_id, message_id = context.get("chat_id", ""), context.get("message_id", "")
+        link_chat = bool(chat_id and message_id and not str(chat_id).startswith("local:"))
+        if link_chat:
+            chat = await _call_db(_Chats.get_chat_by_id, chat_id)
+            if not chat or (
+                chat.user_id != user_obj.id
+                and not await _call_db(_Chats.has_chat_access, chat_id, user_obj, permission="write")
+            ):
+                raise ValueError("파일을 연결할 대화의 쓰기 권한이 없습니다.")
+        upload = UploadFile(file=io.BytesIO(raw), filename=filename, headers=Headers({"content-type": mime}))
+        async with get_async_db_context() as db:
+            uploaded = await upload_file(
+                request=request, background_tasks=BackgroundTasks(), file=upload,
+                user=user_obj, process=False, process_in_background=False, db=db,
+            )
+        file_id = uploaded.get("id") if isinstance(uploaded, dict) else getattr(uploaded, "id", None)
+        if not file_id:
+            return None
+        item = {
+            "type": "file", "id": file_id, "name": filename,
+            "url": f"/api/v1/files/{file_id}/content",
+            "content_type": mime, "size": len(raw),
+        }
+        if link_chat:
+            linked = await _call_db(_Chats.insert_chat_files, chat_id, message_id, [file_id], user_obj.id)
+            if not linked:
+                raise ValueError("생성한 파일의 대화 공유 권한 연결에 실패했습니다.")
+            await _call_db(_Chats.add_message_files_by_id_and_message_id, chat_id, message_id, [item])
+            if emitter:
+                await emitter({"type": "chat:message:files", "data": {"files": [item]}})
+        if emitter:
+            dl_url = f"/api/v1/files/{file_id}/content?attachment=true"
+            dl_js = (
+                "const a = document.createElement('a');"
+                f"a.href = {json.dumps(dl_url)}; a.download = {json.dumps(filename)};"
+                "document.body.appendChild(a); a.click();"
+                "setTimeout(() => a.remove(), 1000);"
+            )
+            await emitter({"type": "execute", "data": {"code": dl_js}})
+        return item
+
     async def _export(self, body, user, emitter, event_call, request, metadata):
         try:
-            if not event_call:
+            uid = self._get_user_context(user)["user_id"]
+            if not event_call and not (request and uid != "unknown_user"):
                 raise ValueError("브라우저 다운로드 연결이 없습니다. 대화 화면에서 다시 실행해 주세요.")
             await self._emit_status(emitter, "엑셀 표를 준비하고 있습니다.")
             messages = [m for m in copy.deepcopy(body.get("messages") or []) if isinstance(m, dict)]
@@ -144,7 +201,6 @@ class Action:
             if self.valves.EXPORT_SCOPE == "last_message":
                 target = next((m for m in messages if m.get("id") == context["message_id"]), None) if context["message_id"] else None
                 messages = [target] if target is not None else messages[-1:]
-            uid = self._get_user_context(user)["user_id"]
             chat = None
             if context["chat_id"] and uid != "unknown_user" and Chats is not None:
                 chat = await _call_db(Chats.get_chat_by_id_and_user_id, id=context["chat_id"], user_id=uid)
@@ -186,8 +242,26 @@ class Action:
                 setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 1000);
                 return {ok: true};
             })();""".replace("__PAYLOAD__", json.dumps({"data": base64.b64encode(raw).decode("ascii"), "filename": filename}))
-            result = await asyncio.wait_for(event_call({"type": "execute", "data": {"code": js}}), timeout=self.valves.DOWNLOAD_TIMEOUT_SECONDS)
-            if not isinstance(result, dict) or result.get("error") or result.get("ok") is not True:
+            downloaded = False
+            timed_out = False
+            if event_call:
+                try:
+                    result = await asyncio.wait_for(event_call({"type": "execute", "data": {"code": js}}), timeout=self.valves.DOWNLOAD_TIMEOUT_SECONDS)
+                    downloaded = isinstance(result, dict) and not result.get("error") and result.get("ok") is True
+                except asyncio.TimeoutError:
+                    timed_out = True
+            if not downloaded:
+                stored_item = await self._store_fallback_file(
+                    request, uid, context, raw,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    filename, emitter,
+                )
+                if stored_item:
+                    await self._emit_status(emitter, f"표 {len(tables)}개를 {filename} 파일로 저장했습니다. 자동 다운로드가 안 되면 메시지 상단 첨부 파일에서 내려받으세요.", True)
+                    await self._emit_notification(emitter, f"{filename} 저장 및 다운로드 요청 완료", "success")
+                    return None
+                if timed_out:
+                    raise asyncio.TimeoutError()
                 raise ValueError("다운로드 시작을 확인하지 못했습니다. 브라우저 연결 후 다시 실행해 주세요.")
             await self._emit_status(emitter, f"표 {len(tables)}개의 다운로드를 시작했습니다.", True)
             await self._emit_notification(emitter, f"{filename} 다운로드 시작", "success")

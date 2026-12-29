@@ -8,8 +8,8 @@ OpenWebUI에서 대화, 이미지 생성, 한글 OCR과 문서 내보내기를 �
 | Google Gemini | 1.32.7 | Gemini Helium·4·3.8 자동 추론·스트리밍 도구 호출·이미지·OCR·하네스·도구 실행 진단 | [JSON](function-google_gemini.json) |
 | Gemini RAG Bypass | 1.0.1 | 백엔드 RAG 검색을 우회하고 첨부 원본을 Gemini에 전달하는 필터 | [JSON](function-google_gemini_rag_bypass.json) |
 | EXAONE Auto | 1.0.0 | K-EXAONE 2.5 텍스트 대화의 low/high/max 자동 추론 선택 | [JSON](function-exaone_auto.json) |
-| 한글 문서 내보내기 | 3.4.0 | 답변의 표·수식·이미지 등을 HWPX로 저장 | [JSON](function-한글문서_내보내기.json) |
-| 엑셀로 내보내기 | 0.4.0 | 답변의 Markdown 표를 XLSX로 저장 | [JSON](function-엑셀로_내보내기.json) |
+| 한글 문서 내보내기 | 3.4.1 | 답변의 표·수식·이미지 등을 HWPX로 저장 | [JSON](function-한글문서_내보내기.json) |
+| 엑셀로 내보내기 | 0.4.1 | 답변의 Markdown 표를 XLSX로 저장 | [JSON](function-엑셀로_내보내기.json) |
 
 Open WebUI 0.14.0의 자동화 등 복합 도구 인수를 지원합니다. API에서 직접 표현할 수 없는 인수는 JSON 문자열로 전달하고 실행 직전에 원래 JSON 값으로 복원합니다. OpenAI의 자유 형식 인수와 Gemini의 복합 객체를 보존하며, 자동화 수정 시 생략한 필드를 임의로 채우지 않습니다.
 
@@ -59,7 +59,7 @@ OpenAI 자동 모델은 바이트 확인·기존 글 분량 조정에 Luna/low�
 
 ## 문서 제작과 내보내기
 
-HWPX/XLSX Action은 기존 답변을 파일로 저장합니다. 새 문서·PPT 제작에는 별도 Open Terminal 연결이 필요합니다. 고급 문서 작업은 최신 [Open Terminal 하네스 v1.3.0](harness/open-terminal-harness-v1.3.0.zip)과 [설치 안내](harness/open-terminal/INSTALL.md)를 참고하세요.
+HWPX/XLSX Action은 기존 답변을 파일로 저장합니다. 브라우저의 단일 `event_call` 세션이 유휴·재연결 등으로 끊긴 경우에도 생성된 파일을 사용자 소유의 OpenWebUI 파일로 안전하게 저장해 메시지 첨부 칩으로 연결하고 `user` 룸 브로드캐스트로 `/api/v1/files/<id>/content?attachment=true` 다운로드를 자동 폴백합니다. 새 문서·PPT 제작에는 별도 Open Terminal 연결이 필요합니다. 고급 문서 작업은 최신 [Open Terminal 하네스 v1.3.0](harness/open-terminal-harness-v1.3.0.zip)과 [설치 안내](harness/open-terminal/INSTALL.md)를 참고하세요.
 
 PPT 제작은 기본 빌더·python-pptx/PptxGenJS를 사용하며, 별도 설치된 PPT Master(`/opt/ppt-master`, 전용 Python `/opt/ppt-master-venv`)는 사용자가 현재 작업에 명시적으로 요청했을 때만 원본 지침을 읽고 사용합니다. 일반 PPT 요청이나 HWP/HWPX → PPT 요청만으로는 선택하지 않습니다. 공통 하네스의 AGENTS/catalog 및 presentation·hwpx 지침을 함께 갱신하고 OpenAI Responses는 1.9.8 이상, Gemini는 1.28.1 이상을 적용하세요. OpenAI의 simple·harness 모드 모두 명시적 선택 지침을 적용합니다. 이 지침과 하네스 ZIP에 PPT Master 자체는 포함되지 않습니다.
 
