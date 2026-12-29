@@ -112,3 +112,36 @@ class GeminiHarnessTests(unittest.TestCase):
         config = self.config(body=body('이 표를 검토해서 ztd 인터랙티브 차트로 만들어줘'))
         self.assertIn('catalog_command', config.system_instruction)
         self.assertTrue(any(callable(t) for t in config.tools or []))
+
+    def test_plain_excel_and_batch_guidance_in_harness_policy(self):
+        policy = self.pipe._terminal_harness_policy()
+        self.assertIn('prepare_terminal_files', policy)
+        self.assertIn('하네스 조회를 생략', policy)
+        self.assertIn('run_command', policy)
+
+    def test_gemini_pipe_registers_attachment_transfer_only_for_admin_terminal(self):
+        import asyncio
+        pipe = object.__new__(Gemini)
+        pipe.valves = Gemini.Valves(ENABLE_TERMINAL_ATTACHMENT_TRANSFER=True)
+        pipe.log = logging.getLogger('gemini-attach-test')
+        captured = {}
+        async def fake_impl(body, metadata, emitter, tools, request, user, holder):
+            captured['tools'] = tools
+            return 'ok'
+        pipe._conversation_pipe_impl = fake_impl
+        admin_tool = {'type': 'machine', 'tool_id': 'machine:one', 'callable': AsyncMock()}
+        asyncio.run(pipe.pipe({'messages': []}, {'chat_id': 'c1'}, AsyncMock(), {'run_command': admin_tool}, object(), {'id': 'u'}))
+        self.assertIn('list_chat_attachments', captured['tools'])
+        self.assertIn('prepare_terminal_files', captured['tools'])
+        # Configure generation injects attachment transfer policy when terminal tools are active.
+        self.pipe.valves.DOCUMENT_WORKFLOW_MODE = 'simple'
+        cfg = self.config(tools={**captured['tools'], 'run_command': self.tool})
+        self.assertIn('prepare_terminal_files', cfg.system_instruction)
+        self.assertIn('view_file', cfg.system_instruction)
+        # Direct terminal or disabled valve omits attachment transfer tools.
+        direct_tool = {'type': 'terminal', 'direct': True, 'callable': AsyncMock()}
+        asyncio.run(pipe.pipe({'messages': []}, {'chat_id': 'c1'}, AsyncMock(), {'run_command': direct_tool}, object(), {'id': 'u'}))
+        self.assertNotIn('prepare_terminal_files', captured['tools'])
+        pipe.valves.ENABLE_TERMINAL_ATTACHMENT_TRANSFER = False
+        asyncio.run(pipe.pipe({'messages': []}, {'chat_id': 'c1'}, AsyncMock(), {'run_command': admin_tool}, object(), {'id': 'u'}))
+        self.assertNotIn('prepare_terminal_files', captured['tools'])

@@ -42,3 +42,6 @@ class SimpleDocumentsTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('ztd-charts', policy)
             self.assertIn('render_visualization', policy)
             self.assertIn('deliver_terminal_files', policy)
+        self.assertIn('skip harness reads', m._TerminalHarness.POLICY)
+        self.assertIn('prepare_terminal_files', m._TerminalHarness.POLICY)
+        self.assertIn('view_file', m._TerminalAttachmentTransfer.POLICY)
