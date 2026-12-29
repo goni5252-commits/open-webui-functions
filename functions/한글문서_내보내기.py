@@ -3,7 +3,7 @@ title: HWPX 내보내기 (한글 문서)
 author: Claude
 author_url: https://github.com/anthropics
 funding_url: https://github.com/anthropics
-version: 3.4.2
+version: 3.4.3
 license: MIT
 icon_url: data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0IiBmaWxsPSJub25lIiBzdHJva2U9ImN1cnJlbnRDb2xvciIgc3Ryb2tlLXdpZHRoPSIxLjc1IiBzdHJva2UtbGluZWNhcD0icm91bmQiIHN0cm9rZS1saW5lam9pbj0icm91bmQiPgogIDxwYXRoIGQ9Ik0xNCAySDZhMiAyIDAgMCAwLTIgMnYxNmEyIDIgMCAwIDAgMiAyaDEyYTIgMiAwIDAgMCAyLTJWOHoiLz4KICA8cG9seWxpbmUgcG9pbnRzPSIxNCAyIDE0IDggMjAgOCIvPgogIDxjaXJjbGUgY3g9IjEyIiBjeT0iMTIiIHI9IjIiIGZpbGw9Im5vbmUiIHN0cm9rZS13aWR0aD0iMS41Ii8+CiAgPGxpbmUgeDE9IjkiIHkxPSI5IiB4Mj0iMTUiIHkyPSI5IiBzdHJva2Utd2lkdGg9IjEuNSIvPgogIDxsaW5lIHgxPSI5IiB5MT0iMTYuNSIgeDI9IjE1IiB5Mj0iMTYuNSIgc3Ryb2tlLXdpZHRoPSIxLjUiLz4KPC9zdmc+
 description: 대화 내용을 한글(HWPX) 문서로 내보내기합니다. 이미지 첨부, 인라인 서식(볼드/이탤릭/코드/링크), LaTeX 수식, 코드블록·인용·목록, 표 포함, Thinking 블록 제거.
@@ -1274,12 +1274,31 @@ class Action:
             await background()
         if emitter:
             dl_url = f"/api/v1/files/{file_id}/content?attachment=true"
-            dl_js = (
-                "const a = document.createElement('a');"
-                f"a.href = {json.dumps(dl_url)}; a.download = {json.dumps(filename)};"
-                "document.body.appendChild(a); a.click();"
-                "setTimeout(() => a.remove(), 1000);"
-            )
+            if len(raw) <= 8 * 1024 * 1024:
+                payload = json.dumps({"data": base64.b64encode(raw).decode("ascii"), "filename": filename, "mime": mime})
+                dl_js = (
+                    "(() => {"
+                    f"const p = {payload};"
+                    "const bytes = Uint8Array.from(atob(p.data), c => c.charCodeAt(0));"
+                    "const url = URL.createObjectURL(new Blob([bytes], {type: p.mime}));"
+                    "const a = document.createElement('a'); a.href = url; a.download = p.filename;"
+                    "document.body.appendChild(a); a.click();"
+                    "setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 2000);"
+                    "})();"
+                )
+            else:
+                dl_js = (
+                    "(async () => {"
+                    "const headers = (typeof localStorage !== 'undefined' && localStorage.token)"
+                    " ? {Authorization: 'Bearer ' + localStorage.token} : {};"
+                    f"const res = await fetch({json.dumps(dl_url)}, {{credentials: 'include', headers}});"
+                    "if (!res.ok) return;"
+                    "const url = URL.createObjectURL(await res.blob());"
+                    f"const a = document.createElement('a'); a.href = url; a.download = {json.dumps(filename)};"
+                    "document.body.appendChild(a); a.click();"
+                    "setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 2000);"
+                    "})();"
+                )
             await emitter({"type": "execute", "data": {"code": dl_js}})
         return item
 

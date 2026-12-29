@@ -187,7 +187,7 @@ class ExportTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(upload.call_args.kwargs.get('process_in_background'))
         chats.insert_chat_files.assert_awaited_once_with('c1', 'm1', ['hwpx-saved'], 'u')
         self.assertTrue(any(ev['type'] == 'chat:message:files' and ev['data']['files'][0]['id'] == 'hwpx-saved' for ev in events))
-        self.assertTrue(any(ev['type'] == 'execute' and '/api/v1/files/hwpx-saved/content?attachment=true' in ev['data']['code'] for ev in events))
+        self.assertTrue(any(ev['type'] == 'execute' and 'URL.createObjectURL(new Blob(' in ev['data']['code'] for ev in events))
 
 if __name__=='__main__':
     unittest.main()

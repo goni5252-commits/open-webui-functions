@@ -234,7 +234,7 @@ class ExcelTests(unittest.IsolatedAsyncioTestCase):
         chats.insert_chat_files.assert_awaited_once_with('c1', 'm1', ['xlsx-saved'], 'u')
         chats.add_message_files_by_id_and_message_id.assert_awaited_once()
         self.assertTrue(any(ev['type'] == 'chat:message:files' and ev['data']['files'][0]['id'] == 'xlsx-saved' for ev in events))
-        self.assertTrue(any(ev['type'] == 'execute' and '/api/v1/files/xlsx-saved/content?attachment=true' in ev['data']['code'] for ev in events))
+        self.assertTrue(any(ev['type'] == 'execute' and 'URL.createObjectURL(new Blob(' in ev['data']['code'] for ev in events))
 
         # Unauthorized chat write access blocks fallback upload.
         chats.get_chat_by_id.return_value = SimpleNamespace(user_id='other', title='남의 대화')

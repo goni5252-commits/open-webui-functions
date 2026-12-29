@@ -3,7 +3,7 @@ title: Export to Excel
 author: Fu-Jie
 author_url: https://github.com/Fu-Jie/openwebui-extensions
 funding_url: https://github.com/open-webui
-version: 0.4.2
+version: 0.4.3
 required_open_webui_version: 0.11.4
 requirements: pandas,xlsxwriter
 openwebui_id: 244b8f9d-7459-47d6-84d3-c7ae8e3ec710
@@ -184,12 +184,31 @@ class Action:
             await background()
         if emitter:
             dl_url = f"/api/v1/files/{file_id}/content?attachment=true"
-            dl_js = (
-                "const a = document.createElement('a');"
-                f"a.href = {json.dumps(dl_url)}; a.download = {json.dumps(filename)};"
-                "document.body.appendChild(a); a.click();"
-                "setTimeout(() => a.remove(), 1000);"
-            )
+            if len(raw) <= 8 * 1024 * 1024:
+                payload = json.dumps({"data": base64.b64encode(raw).decode("ascii"), "filename": filename, "mime": mime})
+                dl_js = (
+                    "(() => {"
+                    f"const p = {payload};"
+                    "const bytes = Uint8Array.from(atob(p.data), c => c.charCodeAt(0));"
+                    "const url = URL.createObjectURL(new Blob([bytes], {type: p.mime}));"
+                    "const a = document.createElement('a'); a.href = url; a.download = p.filename;"
+                    "document.body.appendChild(a); a.click();"
+                    "setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 2000);"
+                    "})();"
+                )
+            else:
+                dl_js = (
+                    "(async () => {"
+                    "const headers = (typeof localStorage !== 'undefined' && localStorage.token)"
+                    " ? {Authorization: 'Bearer ' + localStorage.token} : {};"
+                    f"const res = await fetch({json.dumps(dl_url)}, {{credentials: 'include', headers}});"
+                    "if (!res.ok) return;"
+                    "const url = URL.createObjectURL(await res.blob());"
+                    f"const a = document.createElement('a'); a.href = url; a.download = {json.dumps(filename)};"
+                    "document.body.appendChild(a); a.click();"
+                    "setTimeout(() => {a.remove(); URL.revokeObjectURL(url);}, 2000);"
+                    "})();"
+                )
             await emitter({"type": "execute", "data": {"code": dl_js}})
         return item
 
